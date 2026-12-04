@@ -1,0 +1,1180 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>IQ Stars & IQ Pay</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root {
+            --glass-alpha: 0.11;
+            --glass-blur: 32px;
+            --bg-base: #050816;
+            --bg-grad: radial-gradient(circle at 18% 15%, #111b3b 0%, #050816 100%);
+            --text: #ffffff;
+            --hint: rgba(255, 255, 255, 0.68);
+            --glass-border: rgba(255, 255, 255, 0.26);
+            --glass-rim: rgba(255, 255, 255, 0.55);
+            --input-bg: rgba(0, 0, 0, 0.25);
+            --gold: #fbbf24;
+            --green: #34d399;
+            --red: #fb7185;
+            --accent: #38bdf8;
+            --ios-spring: cubic-bezier(0.32, 0.72, 0, 1);
+        }
+
+        body.theme-light {
+            --bg-base: #edf2ff;
+            --bg-grad: radial-gradient(circle at 15% 15%, #dbeafe 0%, #f8fafc 100%);
+            --text: #0f172a;
+            --hint: #475569;
+            --glass-border: rgba(15, 23, 42, 0.12);
+            --glass-rim: rgba(255, 255, 255, 0.92);
+            --input-bg: rgba(255, 255, 255, 0.78);
+            --gold: #d97706;
+            --accent: #0284c7;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", sans-serif;
+            letter-spacing: -0.015em;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body { background: var(--bg-base); color: var(--text); min-height: 100vh; padding-bottom: 98px; overflow-x: hidden; }
+        body.no-anim *, body.no-anim *::before, body.no-anim *::after { animation: none !important; transition: none !important; }
+
+        .liquid-canvas { position: fixed; inset: 0; z-index: -1; overflow: hidden; background: var(--bg-grad); }
+        .orb { position: absolute; border-radius: 50%; filter: blur(80px); opacity: 0.72; animation: iosFloat 16s infinite alternate ease-in-out; }
+        body.theme-light .orb { opacity: 0.35; }
+        .orb-1 { width: 320px; height: 320px; background: linear-gradient(135deg, #0ea5e9, #6366f1); top: -70px; left: -60px; }
+        .orb-2 { width: 350px; height: 350px; background: linear-gradient(135deg, #ec4899, #8b5cf6); bottom: 6%; right: -80px; animation-delay: -5s; }
+        .orb-3 { width: 250px; height: 250px; background: linear-gradient(135deg, #06b6d4, #10b981); top: 45%; left: 20%; opacity: 0.45; animation-delay: -10s; }
+
+        @keyframes iosFloat { 0% { transform: translate3d(0, 0, 0) scale(1); } 100% { transform: translate3d(28px, -32px, 0) scale(1.1); } }
+        @keyframes iosSpringIn { from { opacity: 0; transform: translate3d(0, 16px, 0) scale(0.96); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
+        .ios-enter { animation: iosSpringIn 0.42s var(--ios-spring); }
+
+        .container { max-width: 520px; margin: 0 auto; padding: 14px; }
+
+        .glass-panel {
+            background: rgba(255, 255, 255, var(--glass-alpha));
+            backdrop-filter: blur(var(--glass-blur)) saturate(200%);
+            -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(200%);
+            border: 1px solid var(--glass-border);
+            border-top: 1px solid var(--glass-rim);
+            box-shadow: 0 20px 44px rgba(0, 0, 0, 0.28), inset 0 1px 1px rgba(255, 255, 255, 0.42);
+            border-radius: 28px;
+            padding: 18px;
+            margin-bottom: 14px;
+            position: relative;
+        }
+
+        .top-bar {
+            display: flex; justify-content: space-between; align-items: center;
+            background: rgba(255, 255, 255, var(--glass-alpha));
+            backdrop-filter: blur(var(--glass-blur)) saturate(200%);
+            -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(200%);
+            padding: 9px 14px; border-radius: 999px; margin-bottom: 14px;
+            border: 1px solid var(--glass-border); border-top-color: var(--glass-rim);
+        }
+
+        .user-mini { display: flex; align-items: center; gap: 10px; }
+        .avatar {
+            width: 38px; height: 38px; border-radius: 50%;
+            background: linear-gradient(135deg, #38bdf8, #a855f7);
+            border: 1.5px solid var(--glass-rim);
+            display: flex; align-items: center; justify-content: center;
+            font-weight: 700; color: #fff; overflow: hidden;
+        }
+        .avatar img { width: 100%; height: 100%; object-fit: cover; }
+
+        .stars-badge {
+            background: rgba(251, 191, 36, 0.18);
+            border: 1px solid rgba(251, 191, 36, 0.5);
+            color: var(--gold);
+            padding: 6px 13px; border-radius: 999px;
+            font-weight: 800; font-size: 13px;
+            display: flex; align-items: center; gap: 5px;
+        }
+
+        .guide-banner {
+            background: rgba(56, 189, 248, 0.14);
+            border: 1px solid rgba(56, 189, 248, 0.35);
+            border-radius: 18px;
+            padding: 11px 14px;
+            margin-bottom: 12px;
+            font-size: 12px;
+            line-height: 1.5;
+        }
+
+        .cards-scroller { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 8px; margin-bottom: 12px; }
+        .cards-scroller::-webkit-scrollbar { display: none; }
+
+        .bank-card {
+            min-width: 285px; scroll-snap-align: center; border-radius: 26px; padding: 20px; color: #fff;
+            border: 1px solid rgba(255, 255, 255, 0.45); border-top: 1px solid rgba(255, 255, 255, 0.8);
+            box-shadow: 0 18px 36px rgba(0, 0, 0, 0.35); position: relative; cursor: pointer;
+            transition: transform 0.25s var(--ios-spring);
+        }
+        .bank-card.selected { outline: 2.5px solid #fbbf24; transform: scale(1.01); }
+        .theme-ocean { background: linear-gradient(135deg, rgba(14, 165, 233, 0.82), rgba(79, 70, 229, 0.86)); }
+        .theme-sunset { background: linear-gradient(135deg, rgba(244, 63, 94, 0.82), rgba(245, 158, 11, 0.86)); }
+        .theme-emerald { background: linear-gradient(135deg, rgba(16, 185, 129, 0.82), rgba(6, 182, 212, 0.86)); }
+        .theme-obsidian { background: linear-gradient(135deg, rgba(30, 41, 59, 0.92), rgba(15, 23, 42, 0.96)); }
+
+        .add-card-slot {
+            min-width: 200px; scroll-snap-align: center; border-radius: 26px;
+            border: 2px dashed var(--glass-border); background: rgba(255, 255, 255, 0.05);
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            gap: 8px; padding: 20px; cursor: pointer; color: var(--text);
+        }
+
+        .recipient-box {
+            background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.55);
+            border-radius: 16px; padding: 12px 14px; margin-bottom: 12px;
+            display: flex; align-items: center; justify-content: space-between;
+            animation: iosSpringIn 0.3s var(--ios-spring);
+        }
+
+        .fee-summary-box {
+            background: rgba(255, 255, 255, 0.06); border: 1px solid var(--glass-border);
+            border-radius: 16px; padding: 11px 14px; font-size: 12px; margin-bottom: 12px; line-height: 1.6;
+        }
+
+        .btn {
+            width: 100%; padding: 14px; border-radius: 18px;
+            border: 1px solid rgba(255, 255, 255, 0.38);
+            background: linear-gradient(135deg, rgba(14, 165, 233, 0.85), rgba(99, 102, 241, 0.85));
+            color: #fff; font-size: 14px; font-weight: 700; cursor: pointer;
+            transition: transform 0.2s var(--ios-spring);
+        }
+        .btn:active { transform: scale(0.96); }
+        .btn-gold { background: linear-gradient(135deg, rgba(245, 158, 11, 0.88), rgba(217, 119, 6, 0.88)); }
+        .btn-outline { background: rgba(255, 255, 255, var(--glass-alpha)); border: 1px solid var(--glass-border); color: var(--text); }
+        .btn-sm { padding: 7px 11px; font-size: 12px; border-radius: 12px; width: auto; }
+        .btn-danger { background: rgba(225, 29, 72, 0.85); }
+        .btn-success { background: rgba(5, 150, 105, 0.85); }
+
+        .diff-pills { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+        .diff-pill {
+            padding: 11px 8px; border-radius: 16px; border: 1px solid var(--glass-border);
+            background: rgba(255, 255, 255, var(--glass-alpha)); color: var(--text);
+            font-size: 13px; font-weight: 700; cursor: pointer; text-align: center;
+        }
+        .diff-pill.active { background: linear-gradient(135deg, #0ea5e9, #6366f1); color: #fff; }
+
+        .stages-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 16px; }
+        .stage-btn {
+            padding: 12px 4px; border-radius: 15px; border: 1px solid var(--glass-border);
+            background: rgba(255, 255, 255, var(--glass-alpha)); color: var(--text);
+            font-size: 12px; font-weight: 700; cursor: pointer; text-align: center;
+        }
+        .stage-btn.active { background: rgba(251, 191, 36, 0.3); border-color: var(--gold); color: var(--gold); }
+
+        .options-list { display: flex; flex-direction: column; gap: 10px; }
+        .option-btn {
+            background: rgba(255, 255, 255, var(--glass-alpha)); border: 1px solid var(--glass-border);
+            color: var(--text); padding: 14px 16px; border-radius: 16px; text-align: left;
+            font-size: 14px; cursor: pointer; display: flex; align-items: center; gap: 10px;
+        }
+        .option-btn.correct { background: rgba(16, 185, 129, 0.35); border-color: #10b981; }
+        .option-btn.wrong { background: rgba(244, 63, 94, 0.35); border-color: #f43f5e; }
+
+        .stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+        .stats-grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+        .stat-box { background: rgba(255, 255, 255, var(--glass-alpha)); border: 1px solid var(--glass-border); border-radius: 18px; padding: 12px 6px; text-align: center; }
+        .stat-val { font-size: 16px; font-weight: 800; margin-bottom: 2px; }
+        .stat-lbl { font-size: 11px; color: var(--hint); }
+
+        .form-group { margin-bottom: 11px; }
+        .form-group label { display: block; font-size: 12px; color: var(--hint); margin-bottom: 5px; }
+        .input, .select {
+            width: 100%; padding: 12px 14px; border-radius: 15px;
+            border: 1px solid var(--glass-border); background: var(--input-bg);
+            color: var(--text); font-size: 14px; outline: none;
+        }
+
+        .setting-row { display: flex; justify-content: space-between; align-items: center; padding: 11px 0; border-bottom: 1px solid var(--glass-border); }
+        .switch { position: relative; width: 48px; height: 27px; display: inline-block; }
+        .switch input { opacity: 0; width: 0; height: 0; }
+        .slider { position: absolute; cursor: pointer; inset: 0; background: rgba(148, 163, 184, 0.35); border-radius: 999px; transition: 0.3s; }
+        .slider::before { content: ""; position: absolute; height: 21px; width: 21px; left: 3px; bottom: 3px; background: #fff; border-radius: 50%; transition: 0.3s; }
+        input:checked + .slider { background: #34c759; }
+        input:checked + .slider::before { transform: translateX(21px); }
+
+        .bottom-dock-wrap { position: fixed; bottom: calc(12px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); width: calc(100% - 20px); max-width: 500px; z-index: 50; }
+        .bottom-nav {
+            background: rgba(255, 255, 255, calc(var(--glass-alpha) + 0.05));
+            backdrop-filter: blur(34px) saturate(210%); -webkit-backdrop-filter: blur(34px) saturate(210%);
+            border: 1px solid var(--glass-border); border-top-color: var(--glass-rim);
+            border-radius: 999px; display: flex; padding: 5px; gap: 3px;
+            box-shadow: 0 16px 38px rgba(0, 0, 0, 0.38);
+        }
+        .nav-item { flex: 1; background: transparent; border: none; border-radius: 999px; color: var(--hint); font-size: 10px; font-weight: 700; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 7px 2px; cursor: pointer; }
+        .nav-item.active { background: rgba(255, 255, 255, 0.22); color: var(--text); }
+
+        .admin-tabs { display: flex; overflow-x: auto; gap: 5px; margin-bottom: 12px; padding: 4px; background: rgba(255,255,255,0.06); border-radius: 15px; }
+        .admin-tab { flex: 1; white-space: nowrap; padding: 8px 9px; border-radius: 11px; border: none; background: transparent; color: var(--hint); font-size: 11px; font-weight: 700; cursor: pointer; }
+        .admin-tab.active { background: var(--accent); color: #fff; }
+
+        .list-item { border-bottom: 1px solid var(--glass-border); padding: 10px 0; font-size: 13px; }
+        .list-item:last-child { border-bottom: none; }
+        .hidden { display: none !important; }
+
+        .modal-backdrop { position: fixed; inset: 0; background: rgba(3, 6, 18, 0.78); backdrop-filter: blur(16px); display: none; align-items: center; justify-content: center; padding: 20px; z-index: 100; }
+        .modal-backdrop.open { display: flex; }
+
+        .toast { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: rgba(15, 23, 42, 0.92); color: #fff; border: 1px solid rgba(255,255,255,0.25); padding: 10px 18px; border-radius: 999px; font-size: 13px; font-weight: 600; z-index: 200; opacity: 0; pointer-events: none; transition: opacity 0.25s; }
+        .toast.show { opacity: 1; }
+    </style>
+</head>
+<body>
+
+<div class="liquid-canvas">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+</div>
+<div id="toast" class="toast"></div>
+
+<div class="container">
+    <div class="top-bar">
+        <div class="user-mini">
+            <div class="avatar" id="headerAvatar">U</div>
+            <div>
+                <div style="font-weight: 700; font-size: 14px;" id="headerName">...</div>
+                <div style="font-size: 11px; color: var(--hint);" id="headerMeta">ID: ...</div>
+            </div>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px;">
+            <button class="btn btn-sm btn-outline" style="padding:5px 9px; border-radius:999px;" onclick="openOnboarding(0)">❔</button>
+            <div class="stars-badge"><span>⭐</span><span id="headerStars">0</span></div>
+        </div>
+    </div>
+
+    <!-- 1. IQ TEST -->
+    <div id="view-quiz" class="ios-enter">
+        <div class="guide-banner" data-i18n="quiz_guide"></div>
+        <div id="quiz-intro" class="glass-panel">
+            <h2 style="font-size: 20px; margin-bottom: 6px;" data-i18n="hero_title">IQ Test & Stars</h2>
+            <p style="font-size: 13px; color: var(--hint); margin-bottom: 14px;" data-i18n="hero_desc"></p>
+            <div class="diff-pills">
+                <button class="diff-pill active" id="diff-easy" onclick="selectDifficulty('easy')" data-i18n="diff_easy"></button>
+                <button class="diff-pill" id="diff-medium" onclick="selectDifficulty('medium')" data-i18n="diff_medium"></button>
+                <button class="diff-pill" id="diff-hard" onclick="selectDifficulty('hard')" data-i18n="diff_hard"></button>
+            </div>
+            <div class="stages-grid" id="stagesGrid"></div>
+            <button class="btn" onclick="startQuiz()" data-i18n="btn_start"></button>
+        </div>
+        <div id="quiz-active" class="hidden">
+            <div class="glass-panel">
+                <div style="display:flex; justify-content:space-between; margin-bottom:10px;">
+                    <span class="stars-badge" style="font-size:12px;" id="qStageBadge"></span>
+                    <span class="stars-badge" style="font-size:12px;" id="qRewardTag"></span>
+                </div>
+                <div style="font-size: 17px; font-weight: 700; line-height: 1.45; margin-bottom: 16px;" id="qText"></div>
+                <div class="options-list" id="optionsList"></div>
+            </div>
+        </div>
+        <div id="quiz-result" class="glass-panel hidden" style="text-align: center;">
+            <div style="font-size: 44px; margin-bottom: 6px;">🏆</div>
+            <h2 style="font-size: 20px; margin-bottom: 14px;" data-i18n="res_done"></h2>
+            <div class="stats-grid">
+                <div class="stat-box"><div class="stat-val" style="color:var(--accent);" id="resIq">115</div><div class="stat-lbl">IQ</div></div>
+                <div class="stat-box"><div class="stat-val" style="color:var(--green);" id="resCorrect">0/0</div><div class="stat-lbl" data-i18n="lbl_correct"></div></div>
+                <div class="stat-box"><div class="stat-val" style="color:var(--gold);">+<span id="resEarnedStars">0</span> ⭐</div><div class="stat-lbl">Stars</div></div>
+            </div>
+            <button class="btn" onclick="backToLevels()" data-i18n="btn_next_stage"></button>
+        </div>
+    </div>
+
+    <!-- 2. IQ PAY -->
+    <div id="view-card" class="hidden ios-enter">
+        <div class="guide-banner" data-i18n="card_guide"></div>
+        <div id="no-cards-state" class="glass-panel" style="text-align:center; padding: 28px 18px;">
+            <div style="font-size: 46px; margin-bottom: 10px;">💳</div>
+            <h3 style="font-size: 18px; margin-bottom: 6px;" data-i18n="no_card_title"></h3>
+            <p style="font-size: 13px; color: var(--hint); line-height: 1.5; margin-bottom: 16px;"><span data-i18n="no_card_desc"></span> <b style="color:var(--gold);" id="emptyAccStars">0 ⭐</b></p>
+            <button class="btn" onclick="openCreateCardModal(false)" data-i18n="btn_open_card"></button>
+        </div>
+        <div id="active-cards-state" class="hidden">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <span style="font-size:13px; font-weight:700;">💳 <span data-i18n="my_cards"></span> (<span id="cardCountLabel">0</span>/3)</span>
+                <button class="btn btn-sm btn-outline" id="setPrimaryBtn" onclick="makeSelectedCardPrimary()" data-i18n="btn_make_primary"></button>
+            </div>
+            <div class="cards-scroller" id="cardsCarousel"></div>
+            <div class="glass-panel">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                    <h3 style="font-size:16px;" data-i18n="tr_title"></h3>
+                    <span style="font-size:11px; color:var(--hint);" id="selectedFromCardLabel"></span>
+                </div>
+                <div class="form-group">
+                    <label data-i18n="tr_rec_lbl"></label>
+                    <input type="text" id="trLookupInput" class="input" placeholder="7777 1234 5678 9012 / @username" oninput="handleRecipientLookup(this.value)">
+                </div>
+                <div id="recipientFoundBox" class="recipient-box hidden">
+                    <div>
+                        <div style="font-size:11px; color:var(--green); font-weight:700;">✅ IQ PAY</div>
+                        <div style="font-size:15px; font-weight:800;" id="recOwnerName"></div>
+                        <div style="font-size:12px; font-family:monospace;" id="recCardNum"></div>
+                    </div>
+                    <span class="stars-badge" style="font-size:11px;" id="recTypeBadge"></span>
+                </div>
+                <div class="form-group">
+                    <label data-i18n="tr_amt_lbl"></label>
+                    <input type="number" id="trAmountInput" class="input" min="1" placeholder="100" oninput="recalcTransferFee()">
+                </div>
+                <div id="feeSummaryBox" class="fee-summary-box hidden">
+                    <div style="display:flex; justify-content:space-between;"><span>Summa:</span><b id="sumBase">0 ⭐</b></div>
+                    <div style="display:flex; justify-content:space-between; color:var(--gold);"><span>Komissiya (<span id="sumFeePct">0</span>%):</span><b id="sumFeeVal">0 ⭐</b></div>
+                    <div style="display:flex; justify-content:space-between; border-top:1px solid var(--glass-border); margin-top:4px; padding-top:4px;"><span>Jami:</span><b style="color:var(--accent);" id="sumTotal">0 ⭐</b></div>
+                </div>
+                <button class="btn btn-gold" onclick="executeCardTransfer()" data-i18n="btn_send_tr"></button>
+            </div>
+            <div class="glass-panel"><h4 style="font-size:14px; margin-bottom:8px;" data-i18n="tr_history"></h4><div id="transfersList"></div></div>
+        </div>
+    </div>
+
+    <!-- 3. REFERRAL -->
+    <div id="view-referral" class="hidden ios-enter">
+        <div class="guide-banner" data-i18n="ref_guide"></div>
+        <div class="glass-panel">
+            <h3 style="font-size:17px; margin-bottom:8px;" data-i18n="ref_title"></h3>
+            <div class="stats-grid-2">
+                <div class="stat-box"><div class="stat-val" style="color:var(--accent);" id="refCountVal">0 / 5</div><div class="stat-lbl" data-i18n="nav_ref"></div></div>
+                <div class="stat-box"><div class="stat-val" style="color:var(--gold);">+<span id="refBonusVal">15</span> ⭐</div><div class="stat-lbl">Bonus</div></div>
+            </div>
+            <div class="form-group"><input type="text" id="refLinkInput" class="input" readonly></div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                <button class="btn btn-outline" onclick="copyRefLink()" data-i18n="btn_copy"></button>
+                <button class="btn" onclick="shareRefLink()" data-i18n="btn_share"></button>
+            </div>
+        </div>
+        <div class="glass-panel"><div id="referralsList"></div></div>
+    </div>
+
+    <!-- 4. PROFILE -->
+    <div id="view-profile" class="hidden ios-enter">
+        <div class="guide-banner" data-i18n="prof_guide"></div>
+        <div class="glass-panel">
+            <h3 style="font-size:16px; margin-bottom:12px;" data-i18n="prof_title"></h3>
+            <div class="stats-grid" style="margin-bottom:0;">
+                <div class="stat-box"><div class="stat-val" style="color:var(--gold);"><span id="profPrimaryStars">0</span> ⭐</div><div class="stat-lbl">Stars</div></div>
+                <div class="stat-box"><div class="stat-val" id="profBestIq">0</div><div class="stat-lbl">IQ</div></div>
+                <div class="stat-box"><div class="stat-val" id="profRefs">0</div><div class="stat-lbl" data-i18n="nav_ref"></div></div>
+            </div>
+        </div>
+        <div class="glass-panel">
+            <h3 style="font-size:16px; margin-bottom:6px;" data-i18n="wd_title"></h3>
+            <div id="wdRequirementBox" style="font-size:12px; color:var(--hint); margin-bottom:10px;"></div>
+            <div class="form-group"><input type="text" id="wdUsername" class="input" placeholder="@username"></div>
+            <div class="form-group"><input type="number" id="wdAmount" class="input" placeholder="50"></div>
+            <button class="btn btn-gold" onclick="submitWithdraw()" data-i18n="btn_wd"></button>
+        </div>
+        <div class="glass-panel"><div id="userWithdrawList"></div></div>
+    </div>
+
+    <!-- 5. SETTINGS -->
+    <div id="view-settings" class="hidden ios-enter">
+        <div class="glass-panel">
+            <h3 style="font-size:17px; margin-bottom:14px;" data-i18n="set_title"></h3>
+            <div class="form-group">
+                <label data-i18n="set_lang"></label>
+                <select id="langSelect" class="select" onchange="changeLanguage(this.value)">
+                    <option value="uz">🇺🇿 O‘zbek tili (Lotin)</option>
+                    <option value="uz_new">🇺🇿 Yangi Özbekça (2026: Ö, Ğ, Ş, Ç)</option>
+                    <option value="uz_cyrl">🇺🇿 Ўзбек тили (Кирилл)</option>
+                    <option value="ru">🇷🇺 Русский язык</option>
+                    <option value="kaa">🇺🇿 Qaraqalpaq tili</option>
+                    <option value="en">🇬🇧 English</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label data-i18n="set_theme"></label>
+                <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:6px;">
+                    <button class="diff-pill" id="theme-dark" onclick="setThemeMode('dark')" data-i18n="th_dark"></button>
+                    <button class="diff-pill" id="theme-light" onclick="setThemeMode('light')" data-i18n="th_light"></button>
+                    <button class="diff-pill" id="theme-system" onclick="setThemeMode('system')" data-i18n="th_sys"></button>
+                </div>
+            </div>
+            <div class="form-group" style="margin-top:12px;">
+                <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--hint); margin-bottom:6px;">
+                    <span data-i18n="set_glass"></span><span id="glassAlphaLabel">11%</span>
+                </div>
+                <input type="range" id="glassRange" min="4" max="35" value="11" oninput="updateGlassOpacity(this.value)">
+            </div>
+            <div class="setting-row">
+                <div><b data-i18n="set_anim"></b></div>
+                <label class="switch"><input type="checkbox" id="animToggle" checked onchange="toggleAnimations(this.checked)"><span class="slider"></span></label>
+            </div>
+            <button class="btn btn-outline" style="margin-top:12px;" onclick="openOnboarding(0)" data-i18n="btn_guide"></button>
+        </div>
+        <div style="text-align:center; font-size:12px; color:var(--hint); padding:12px; cursor:pointer;" onclick="handleSecretTap()">IQ Stars & IQ Pay • v1.0</div>
+    </div>
+
+    <!-- SUPER ADMIN -->
+    <div id="view-admin" class="hidden ios-enter">
+        <div class="glass-panel" style="display:flex; justify-content:space-between; align-items:center;">
+            <div><h3 style="font-size:16px;">🛡 Super Admin <span style="font-size:11px; color:var(--accent);">v1.0</span></h3><div style="font-size:11px; color:var(--green);">🟢 <span id="admOnlineTop">0</span> online</div></div>
+            <button class="btn btn-sm btn-outline" onclick="exitAdmin()">Chiqish</button>
+        </div>
+        <div class="admin-tabs">
+            <button class="admin-tab active" onclick="switchAdminTab('stats', this)">📊 Statistika</button>
+            <button class="admin-tab" onclick="switchAdminTab('fintech', this)">💳 IQ Pay & Foiz</button>
+            <button class="admin-tab" onclick="switchAdminTab('users', this)">👥 Userlar</button>
+            <button class="admin-tab" onclick="switchAdminTab('questions', this)">❓ Savollar</button>
+            <button class="admin-tab" onclick="switchAdminTab('withdraws', this)">💸 To‘lov</button>
+            <button class="admin-tab" onclick="switchAdminTab('settings', this)">⚙️ Tizim</button>
+        </div>
+
+        <div id="admin-sec-stats">
+            <div class="glass-panel">
+                <div class="stats-grid-2">
+                    <div class="stat-box"><div class="stat-val" style="color:var(--green);" id="stOnline">0</div><div class="stat-lbl">Online</div></div>
+                    <div class="stat-box"><div class="stat-val" style="color:var(--accent);" id="stTotalUsers">0</div><div class="stat-lbl">Userlar</div></div>
+                    <div class="stat-box"><div class="stat-val" style="color:var(--gold);" id="stFeeEarned">0 ⭐</div><div class="stat-lbl">IQ Pay Foyda</div></div>
+                    <div class="stat-box"><div class="stat-val" style="color:#c084fc;" id="stTxVolume">0 ⭐</div><div class="stat-lbl">O‘tkazma</div></div>
+                </div>
+            </div>
+
+            <!-- Grafik kartasi 1: IQ Pay Komissiya va Hajm -->
+            <div class="glass-panel">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                    <h4 style="font-size:14px;">📈 IQ Pay Komissiya & Hajm</h4>
+                    <span class="stars-badge" style="font-size:10px;" id="feeChartModeBadge">Statik</span>
+                </div>
+                <div style="position:relative; height:210px;"><canvas id="feeChart"></canvas></div>
+            </div>
+
+            <!-- Grafik kartasi 2: Kunlik Faollik -->
+            <div class="glass-panel">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                    <h4 style="font-size:14px;">📊 Kunlik Faollik & O‘sish</h4>
+                    <span class="stars-badge" style="font-size:10px;" id="dailyChartModeBadge">Statik</span>
+                </div>
+                <div style="position:relative; height:210px;"><canvas id="dailyChart"></canvas></div>
+            </div>
+
+            <!-- Admin Grafik Konstruktori (Statik / Jonli / Turi / Qiymatlar) -->
+            <div class="glass-panel">
+                <h4 style="font-size:14px; margin-bottom:10px;">🎛 Grafik Kartlarini Boshqarish</h4>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                    <div class="form-group">
+                        <label>Ma'lumot manbasi</label>
+                        <select id="cfgChartSource" class="select">
+                            <option value="static">📌 Statik (Admin qiymatlari)</option>
+                            <option value="live">🔴 Jonli (MySQL bazadan)</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>1-Grafik turi (Komissiya)</label>
+                        <select id="cfgFeeChartType" class="select">
+                            <option value="bar">📊 Bar (Ustunli)</option>
+                            <option value="line">📈 Line (Chiziqli)</option>
+                            <option value="doughnut">🍩 Doughnut (Doira)</option>
+                            <option value="polarArea">🧭 PolarArea</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>2-Grafik turi (Faollik)</label>
+                    <select id="cfgDailyChartType" class="select">
+                        <option value="line">📈 Line (Chiziqli)</option>
+                        <option value="bar">📊 Bar (Ustunli)</option>
+                        <option value="doughnut">🍩 Doughnut (Doira)</option>
+                        <option value="polarArea">🧭 PolarArea</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Kunlar / Yorliqlar (vergul bilan)</label>
+                    <input type="text" id="cfgChartLabels" class="input" placeholder="Dush, Sesh, Chor, Pay, Jum, Shan, Yak">
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                    <div class="form-group">
+                        <label>Komissiya ⭐ qiymatlari</label>
+                        <input type="text" id="cfgChartFeeVals" class="input" placeholder="45, 70, 60, 110, 95, 140, 180">
+                    </div>
+                    <div class="form-group">
+                        <label>Hajm ⭐ qiymatlari</label>
+                        <input type="text" id="cfgChartVolVals" class="input" placeholder="900, 1400, 1200, 2200, 1900, 2800, 3600">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Kunlik faollik / Userlar qiymatlari</label>
+                    <input type="text" id="cfgChartDailyVals" class="input" placeholder="12, 19, 15, 28, 34, 42, 55">
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                    <button class="btn btn-sm" onclick="saveChartConfig()">💾 Grafikka qo‘llash</button>
+                    <button class="btn btn-sm btn-outline" onclick="resetChartConfig()">♻️ Standart statik</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="admin-sec-fintech" class="hidden">
+            <div class="glass-panel">
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                    <div class="form-group"><label>O‘z kartalari (%)</label><input type="number" id="admOwnFee" class="input" step="0.5"></div>
+                    <div class="form-group"><label>Boshqa karta (%)</label><input type="number" id="admP2pFee" class="input" step="0.5"></div>
+                </div>
+                <div class="form-group"><label>Admin Telegram ID</label><input type="number" id="admTgIdInput" class="input"></div>
+                <button class="btn btn-sm" onclick="saveAdminSettings()">💾 Saqlash</button>
+            </div>
+            <div class="glass-panel">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                    <h4>💳 Admin Kartalari</h4>
+                    <button class="btn btn-sm btn-gold" onclick="openCreateCardModal(true)">➕ Yangi Karta</button>
+                </div>
+                <div id="adminCardsList"></div>
+            </div>
+        </div>
+        <div id="admin-sec-users" class="glass-panel hidden"><div class="form-group"><input type="text" id="userSearchInput" class="input" placeholder="Qidirish..." oninput="filterAdminUsers()"></div><div id="adminUsersList"></div></div>
+        <div id="admin-sec-questions" class="hidden">
+            <div class="glass-panel">
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
+                    <select id="admQDiff" class="select"><option value="easy">Oson</option><option value="medium">O‘rtacha</option><option value="hard">Qiyin</option></select>
+                    <select id="admQStage" class="select"><option value="1">#1</option><option value="2">#2</option><option value="3">#3</option><option value="4">#4</option><option value="5">#5</option></select>
+                </div>
+                <div class="form-group"><input type="text" id="admQText" class="input" placeholder="Savol..."></div>
+                <div class="form-group"><input type="text" id="admQOptions" class="input" placeholder="4 ta variant (vergul bilan)"></div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;"><input type="number" id="admQCorrect" class="input" value="1"><input type="number" id="admQStars" class="input" value="10"></div>
+                <button class="btn btn-sm" style="margin-top:8px;" onclick="saveQuestion()">💾 Saqlash</button>
+            </div>
+            <div class="glass-panel" id="adminQuestionsList"></div>
+        </div>
+        <div id="admin-sec-withdraws" class="glass-panel hidden"><div id="adminWithdrawsList"></div></div>
+        <div id="admin-sec-settings" class="glass-panel hidden">
+            <div class="setting-row"><b>📢 Majburiy obuna</b><label class="switch"><input type="checkbox" id="admSubReqToggle"><span class="slider"></span></label></div>
+            <div class="form-group"><label>Isbot kanali</label><input type="text" id="admProofCh" class="input"></div>
+            <div class="form-group"><label>Min referal</label><input type="number" id="admMinRefs" class="input"></div>
+            <div class="form-group"><label>Referal bonus</label><input type="number" id="admRefBonus" class="input"></div>
+            <div class="form-group"><label>Min yechish</label><input type="number" id="admMinWithdraw" class="input"></div>
+            <div class="form-group"><label>Bot @username</label><input type="text" id="admBotUser" class="input"></div>
+            <div class="form-group"><label>Yangi parol</label><input type="text" id="admNewPass" class="input"></div>
+            <button class="btn" onclick="saveAdminSettings()">💾 Saqlash</button>
+        </div>
+    </div>
+</div>
+
+<!-- ONBOARDING MODAL -->
+<div class="modal-backdrop" id="onboardingModal">
+    <div class="glass-panel" style="width:100%; max-width:390px; text-align:center;">
+        <div style="font-size:48px; margin-bottom:10px;" id="obIcon">🧠</div>
+        <div style="font-size:11px; color:var(--accent); font-weight:700; margin-bottom:4px;" id="obStepBadge">1 / 4</div>
+        <h3 style="font-size:19px; margin-bottom:8px;" id="obTitle"></h3>
+        <p style="font-size:13px; color:var(--hint); line-height:1.55; margin-bottom:18px;" id="obDesc"></p>
+        <div style="display:flex; gap:8px;">
+            <button class="btn btn-sm btn-outline" style="flex:1;" onclick="finishOnboarding()">Yopish</button>
+            <button class="btn btn-sm" style="flex:2;" id="obNextBtn" onclick="nextOnboardingStep()">Keyingi ➡️</button>
+        </div>
+    </div>
+</div>
+
+<!-- CREATE CARD MODAL -->
+<div class="modal-backdrop" id="createCardModal">
+    <div class="glass-panel" style="width:100%; max-width:360px;">
+        <h3 style="font-size:17px; margin-bottom:10px;">💳 Yangi IQ Pay Karta</h3>
+        <div class="form-group"><label>Karta nomi</label><input type="text" id="newCardName" class="input" value="IQ Pay Card"></div>
+        <div class="form-group"><label>Dizayn</label><select id="newCardTheme" class="select"><option value="ocean">🌊 Ocean Blue</option><option value="sunset">🌅 Sunset Gold</option><option value="emerald">🌿 Emerald Green</option><option value="obsidian">🖤 Obsidian Black</option></select></div>
+        <div style="display:flex; gap:8px;"><button class="btn btn-sm" style="flex:1;" onclick="submitCreateCard()">Ochish</button><button class="btn btn-sm btn-outline" style="flex:1;" onclick="closeModal('createCardModal')">Bekor</button></div>
+    </div>
+</div>
+
+<!-- ADMIN PASSWORD MODAL -->
+<div class="modal-backdrop" id="passwordModal">
+    <div class="glass-panel" style="width:100%; max-width:360px;">
+        <h3 style="font-size:17px; margin-bottom:10px;">🔐 Admin Kirish</h3>
+        <div class="form-group"><input type="password" id="adminPassInput" class="input" placeholder="Parol..."></div>
+        <div style="display:flex; gap:8px;"><button class="btn btn-sm" style="flex:1;" onclick="verifyAdminPass()">Kirish</button><button class="btn btn-sm btn-outline" style="flex:1;" onclick="closeModal('passwordModal')">Yopish</button></div>
+    </div>
+</div>
+
+<!-- BOTTOM DOCK -->
+<div class="bottom-dock-wrap">
+    <nav class="bottom-nav">
+        <button class="nav-item active" id="nav-quiz" onclick="switchView('quiz')"><span>🧠</span><span data-i18n="nav_quiz">IQ Test</span></button>
+        <button class="nav-item" id="nav-card" onclick="switchView('card')"><span>💳</span><span data-i18n="nav_card">IQ Pay</span></button>
+        <button class="nav-item" id="nav-referral" onclick="switchView('referral')"><span>👥</span><span data-i18n="nav_ref">Referal</span></button>
+        <button class="nav-item" id="nav-profile" onclick="switchView('profile')"><span>👤</span><span data-i18n="nav_prof">Profil</span></button>
+        <button class="nav-item" id="nav-settings" onclick="switchView('settings')"><span>⚙️</span><span data-i18n="nav_set">Sozlama</span></button>
+    </nav>
+</div>
+
+<script>
+const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+if (tg) { tg.ready(); tg.expand(); }
+
+function toNewUzbek(text) {
+    if (!text) return '';
+    return String(text)
+        .replace(/O['‘’`ʻ]/g, 'Ö')
+        .replace(/o['‘’`ʻ]/g, 'ö')
+        .replace(/G['‘’`ʻ]/g, 'Ğ')
+        .replace(/g['‘’`ʻ]/g, 'ğ')
+        .replace(/SH/g, 'Ş')
+        .replace(/Sh/g, 'Ş')
+        .replace(/sh/g, 'ş')
+        .replace(/CH/g, 'Ç')
+        .replace(/Ch/g, 'Ç')
+        .replace(/ch/g, 'ç')
+        .replace(/['‘’`]/g, 'ʼ');
+}
+
+function localizeText(text) {
+    return prefs.lang === 'uz_new' ? toNewUzbek(text) : text;
+}
+
+const I18N = {
+    uz: {
+        nav_quiz: "IQ Test", nav_card: "IQ Pay", nav_ref: "Referal", nav_prof: "Profil", nav_set: "Sozlama",
+        hero_title: "IQ Test & Stars", hero_desc: "Daraja va bo‘limni tanlang (har bir bo‘limda 10 tadan savol):",
+        diff_easy: "🟢 Oson", diff_medium: "🟡 O‘rtacha", diff_hard: "🔴 Qiyin", btn_start: "🚀 Boshlash",
+        res_done: "Bo‘lim yakunlandi!", lbl_correct: "To‘g‘ri", btn_next_stage: "Keyingi bo‘lim ➡️",
+        quiz_guide: "<b>🧠 IQ Test & Mukofot:</b> Karta ochilmagan bo‘lsa, topilgan Stars shaxsiy hisobingizda yig‘iladi. <b>IQ Pay karta</b> ochganingizdan so‘ng barcha mukofotlar <b>Asosiy kartangizga</b> tushadi.",
+        card_guide: "<b>💳 IQ Pay Tizimi:</b> Birinchi ochilgan karta avtomatik <b>Asosiy karta</b> bo‘ladi va hisobingizdagi Stars unga o‘tkaziladi. Maksimal <b>3 ta</b> karta ochish mumkin.",
+        no_card_title: "Sizda hali IQ Pay karta yo‘q", no_card_desc: "Hisobingizdagi mablag‘ karta ochishingiz bilan 1-asosiy kartangizga tushadi:",
+        btn_open_card: "➕ IQ Pay Karta ochish (Bepul)", my_cards: "IQ Pay kartalar", btn_make_primary: "⭐ Asosiy qilish",
+        tr_title: "⚡ IQ Pay O‘tkazma", tr_rec_lbl: "Qabul qiluvchi karta (7777...) yoki @username",
+        tr_amt_lbl: "Summa (Stars)", btn_send_tr: "💸 IQ Pay orqali o‘tkazish", tr_history: "📜 Tranzaksiyalar tarixi",
+        ref_guide: "<b>👥 Referal Tizimi:</b> Havolangiz orqali kirgan har bir do‘stingiz uchun bonus olasiz.",
+        ref_title: "👥 Do‘stlarni taklif qilish", btn_copy: "📋 Nusxalash", btn_share: "📨 Ulashish",
+        prof_guide: "<b>💸 Stars Yechish:</b> So‘rov faqat <b>Asosiy IQ Pay kartangiz</b> balansidan amalga oshiriladi.",
+        prof_title: "👤 Shaxsiy kabinet", wd_title: "💸 Asosiy kartadan Stars yechish", btn_wd: "So‘rov yuborish",
+        set_title: "⚙️ Sozlamalar", set_lang: "🌐 Interfeys tili", set_theme: "🎨 Mavzu rejimi",
+        th_dark: "🌙 Tungi", th_light: "☀️ Kunduzgi", th_sys: "📱 Qurilma",
+        set_glass: "🪟 Liquid Glass shaffofligi", set_anim: "✨ iOS Animatsiyalar", btn_guide: "📖 Qo‘llanmani ko‘rish"
+    },
+    uz_new: {
+        nav_quiz: "IQ Test", nav_card: "IQ Pay", nav_ref: "Referal", nav_prof: "Profil", nav_set: "Sozlama",
+        hero_title: "IQ Test & Stars", hero_desc: "Daraja va bölimni tanlang (har bir bölimda 10 tadan savol):",
+        diff_easy: "🟢 Oson", diff_medium: "🟡 Örtaça", diff_hard: "🔴 Qiyin", btn_start: "🚀 Boşlaş",
+        res_done: "Bölim yakunlandi!", lbl_correct: "Töğri", btn_next_stage: "Keyingi bölim ➡️",
+        quiz_guide: "<b>🧠 IQ Test & Mukofot:</b> Karta oçilmagan bölsa, topilgan Stars şaxsiy hisobingizda yiğiladi. <b>IQ Pay karta</b> oçganingizdan söng barça mukofotlar <b>Asosiy kartangizga</b> tuşadi.",
+        card_guide: "<b>💳 IQ Pay Tizimi:</b> Birinçi oçilgan karta avtomatik <b>Asosiy karta</b> böladi va hisobingizdagi Stars unga ötkaziladi. Maksimal <b>3 ta</b> karta oçiş mumkin.",
+        no_card_title: "Sizda hali IQ Pay karta yöq", no_card_desc: "Hisobingizdagi mablağ karta oçişingiz bilan 1-asosiy kartangizga tuşadi:",
+        btn_open_card: "➕ IQ Pay Karta oçiş (Bepul)", my_cards: "IQ Pay kartalar", btn_make_primary: "⭐ Asosiy qiliş",
+        tr_title: "⚡ IQ Pay Ötkazma", tr_rec_lbl: "Qabul qiluvçi karta (7777...) yoki @username",
+        tr_amt_lbl: "Summa (Stars)", btn_send_tr: "💸 IQ Pay orqali ötkaziş", tr_history: "📜 Tranzaksiyalar tarixi",
+        ref_guide: "<b>👥 Referal Tizimi:</b> Havolangiz orqali kirgan har bir döstingiz uçun bonus olasiz.",
+        ref_title: "👥 Döstlarni taklif qiliş", btn_copy: "📋 Nusxalaş", btn_share: "📨 Ulaşiş",
+        prof_guide: "<b>💸 Stars Yeçiş:</b> Sörov faqat <b>Asosiy IQ Pay kartangiz</b> balansidan amalga oşiriladi.",
+        prof_title: "👤 Şaxsiy kabinet", wd_title: "💸 Asosiy kartadan Stars yeçiş", btn_wd: "Sörov yuboriş",
+        set_title: "⚙️ Sozlamalar", set_lang: "🌐 Interfeys tili", set_theme: "🎨 Mavzu rejimi",
+        th_dark: "🌙 Tungi", th_light: "☀️ Kunduzgi", th_sys: "📱 Qurilma",
+        set_glass: "🪟 Liquid Glass şaffofligi", set_anim: "✨ iOS Animatsiyalar", btn_guide: "📖 Qöllanmani köriş"
+    },
+    uz_cyrl: {
+        nav_quiz: "IQ Тест", nav_card: "IQ Pay", nav_ref: "Реферал", nav_prof: "Профил", nav_set: "Созлама",
+        hero_title: "IQ Тест & Stars", hero_desc: "Даража ва бўлимни танланг:",
+        diff_easy: "🟢 Осон", diff_medium: "🟡 Ўртача", diff_hard: "🔴 Қийин", btn_start: "🚀 Бошлаш",
+        res_done: "Бўлим якунланди!", lbl_correct: "Тўғри", btn_next_stage: "Кейинги ➡️",
+        quiz_guide: "<b>🧠 IQ Тест:</b> Карта очилмагунча Stars ҳисобингизда туради, карта очгач <b>Асосий картага</b> тушади.",
+        card_guide: "<b>💳 IQ Pay:</b> Биринчи очилган карта <b>Асосий карта</b> бўлади.",
+        no_card_title: "IQ Pay карта йўқ", no_card_desc: "Ҳисобингиздаги Stars биринчи картага ўтади:",
+        btn_open_card: "➕ IQ Pay Карта очиш", my_cards: "IQ Pay карталар", btn_make_primary: "⭐ Асосий қилиш",
+        tr_title: "⚡ IQ Pay Ўтказма", tr_rec_lbl: "Карта рақами ёки @username",
+        tr_amt_lbl: "Сумма (Stars)", btn_send_tr: "💸 Ўтказиш", tr_history: "📜 Тарих",
+        ref_guide: "<b>👥 Реферал:</b> Дўстлар учун бонус олинг.",
+        ref_title: "👥 Дўстларни таклиф қилиш", btn_copy: "📋 Нусхалаш", btn_share: "📨 Улашиш",
+        prof_guide: "<b>💸 Stars Ечиш:</b> Асосий картадан ечилади.",
+        prof_title: "👤 Кабинет", wd_title: "💸 Stars ечиш", btn_wd: "Сўров юбориш",
+        set_title: "⚙️ Созламалар", set_lang: "🌐 Тил", set_theme: "🎨 Мавзу",
+        th_dark: "🌙 Тунги", th_light: "☀️ Кундузги", th_sys: "📱 Қурилма",
+        set_glass: "🪟 Шаффофлик", set_anim: "✨ Анимация", btn_guide: "📖 Қўлланма"
+    },
+    ru: {
+        nav_quiz: "IQ Тест", nav_card: "IQ Pay", nav_ref: "Реферал", nav_prof: "Профиль", nav_set: "Настройки",
+        hero_title: "IQ Тест & Stars", hero_desc: "Выберите уровень и раздел:",
+        diff_easy: "🟢 Лёгкий", diff_medium: "🟡 Средний", diff_hard: "🔴 Сложный", btn_start: "🚀 Начать",
+        res_done: "Раздел завершён!", lbl_correct: "Верно", btn_next_stage: "Дальше ➡️",
+        quiz_guide: "<b>🧠 Начисление:</b> До открытия карты Stars копятся на счёте, затем поступают на <b>Основную карту IQ Pay</b>.",
+        card_guide: "<b>💳 IQ Pay:</b> Первая карта автоматически становится <b>Основной</b>.",
+        no_card_title: "Нет карты IQ Pay", no_card_desc: "Баланс со счёта перейдёт на первую карту:",
+        btn_open_card: "➕ Открыть карту IQ Pay", my_cards: "Карты IQ Pay", btn_make_primary: "⭐ Сделать основной",
+        tr_title: "⚡ Перевод IQ Pay", tr_rec_lbl: "Номер карты (7777...) или @username",
+        tr_amt_lbl: "Сумма (Stars)", btn_send_tr: "💸 Перевести", tr_history: "📜 История",
+        ref_guide: "<b>👥 Рефералы:</b> Получайте бонусы за друзей.",
+        ref_title: "👥 Пригласить друзей", btn_copy: "📋 Копировать", btn_share: "📨 Поделиться",
+        prof_guide: "<b>💸 Вывод:</b> Списывается с Основной карты IQ Pay.",
+        prof_title: "👤 Профиль", wd_title: "💸 Вывод Stars", btn_wd: "Отправить",
+        set_title: "⚙️ Настройки", set_lang: "🌐 Язык", set_theme: "🎨 Тема",
+        th_dark: "🌙 Тёмная", th_light: "☀️ Светлая", th_sys: "📱 Система",
+        set_glass: "🪟 Прозрачность", set_anim: "✨ Анимации", btn_guide: "📖 Обучение"
+    },
+    kaa: {
+        nav_quiz: "IQ Test", nav_card: "IQ Pay", nav_ref: "Referal", nav_prof: "Profil", nav_set: "Sazlaw",
+        hero_title: "IQ Test & Stars", hero_desc: "Dáreje hám bólimdi tańlań:",
+        diff_easy: "🟢 Ańsat", diff_medium: "🟡 Ortasha", diff_hard: "🔴 Qıyın", btn_start: "🚀 Baslaw",
+        res_done: "Bólim juwmaqlandı!", lbl_correct: "Durıs", btn_next_stage: "Keyingi ➡️",
+        quiz_guide: "<b>🧠 Sıylıq:</b> Karta ashılǵansha Stars esapta, ashılǵannan soń <b>Tiykarǵı kartaǵa</b> túsedi.",
+        card_guide: "<b>💳 IQ Pay:</b> Birinshi karta avtomatlı <b>Tiykarǵı karta</b> boladı.",
+        no_card_title: "IQ Pay karta joq", no_card_desc: "Esabıńızdaǵı Stars 1-kartaǵa ótedi:",
+        btn_open_card: "➕ IQ Pay Karta ashıw", my_cards: "IQ Pay kartalar", btn_make_primary: "⭐ Tiykarǵı qılıw",
+        tr_title: "⚡ IQ Pay Ótkerme", tr_rec_lbl: "Karta nomeri yamasa @username",
+        tr_amt_lbl: "Summa (Stars)", btn_send_tr: "💸 Ótkeriw", tr_history: "📜 Tariyx",
+        ref_guide: "<b>👥 Referal:</b> Doslarıńız ushın bonus alıń.",
+        ref_title: "👥 Doslardı mirát etiw", btn_copy: "📋 Kóshiriw", btn_share: "📨 Úlesiw",
+        prof_guide: "<b>💸 Stars Sheshiw:</b> Tiykarǵı kartadan sheshiledi.",
+        prof_title: "👤 Kabinet", wd_title: "💸 Stars sheshiw", btn_wd: "Soraw jiberiw",
+        set_title: "⚙️ Sazlawlar", set_lang: "🌐 Til", set_theme: "🎨 Tema",
+        th_dark: "🌙 Túngi", th_light: "☀️ Kúndizgi", th_sys: "📱 Qurılma",
+        set_glass: "🪟 Ashıqlıq", set_anim: "✨ Animaciya", btn_guide: "📖 Qollanba"
+    },
+    en: {
+        nav_quiz: "IQ Test", nav_card: "IQ Pay", nav_ref: "Referral", nav_prof: "Profile", nav_set: "Settings",
+        hero_title: "IQ Test & Stars", hero_desc: "Select difficulty and stage:",
+        diff_easy: "🟢 Easy", diff_medium: "🟡 Medium", diff_hard: "🔴 Hard", btn_start: "🚀 Start",
+        res_done: "Stage Completed!", lbl_correct: "Correct", btn_next_stage: "Next ➡️",
+        quiz_guide: "<b>🧠 Rewards:</b> Before opening a card, Stars stay in your account; once opened, rewards go to your <b>Primary Card</b>.",
+        card_guide: "<b>💳 IQ Pay:</b> Your first card automatically becomes your <b>Primary Card</b>.",
+        no_card_title: "No IQ Pay Card Yet", no_card_desc: "Your account balance will transfer to your first card:",
+        btn_open_card: "➕ Open IQ Pay Card", my_cards: "IQ Pay Cards", btn_make_primary: "⭐ Set Primary",
+        tr_title: "⚡ IQ Pay Transfer", tr_rec_lbl: "Card number (7777...) or @username",
+        tr_amt_lbl: "Amount (Stars)", btn_send_tr: "💸 Send", tr_history: "📜 History",
+        ref_guide: "<b>👥 Referral:</b> Earn bonuses for inviting friends.",
+        ref_title: "👥 Invite Friends", btn_copy: "📋 Copy", btn_share: "📨 Share",
+        prof_guide: "<b>💸 Withdraw:</b> Deducted from your Primary IQ Pay Card.",
+        prof_title: "👤 Profile", wd_title: "💸 Withdraw Stars", btn_wd: "Submit",
+        set_title: "⚙️ Settings", set_lang: "🌐 Language", set_theme: "🎨 Theme",
+        th_dark: "🌙 Dark", th_light: "☀️ Light", th_sys: "📱 System",
+        set_glass: "🪟 Glass Opacity", set_anim: "✨ Animations", btn_guide: "📖 Guide"
+    }
+};
+
+const ONBOARDING_STEPS = [
+    { icon: '🧠', badge: '1 / 4 — IQ TEST', title: 'Savol-javobdan Stars ishlang', desc: 'Karta ochilmagan bo‘lsa, topilgan Stars shaxsiy hisobingizda yig‘iladi.' },
+    { icon: '💳', badge: '2 / 4 — IQ PAY', title: 'Birinchi karta — Asosiy karta!', desc: '1-kartani ochganingizda u avtomatik Asosiy karta bo‘ladi va hisobingizdagi Stars unga o‘tadi.' },
+    { icon: '⚡', badge: '3 / 4 — P2P', title: 'IQ Pay o‘tkazmalar', desc: '7777... karta raqami yoki @username ni kiritsangiz egasi darhol ko‘rinadi.' },
+    { icon: '💸', badge: '4 / 4 — WITHDRAW', title: 'Asosiy kartadan Stars yechish', desc: 'Profil bo‘limidan Asosiy kartangizdagi Starsni Telegram hisobingizga yechib oling.' }
+];
+let obStep = 0;
+function openOnboarding(s = 0) { obStep = s; renderOb(); document.getElementById('onboardingModal').classList.add('open'); }
+function renderOb() {
+    const s = ONBOARDING_STEPS[obStep];
+    document.getElementById('obIcon').textContent = s.icon;
+    document.getElementById('obStepBadge').textContent = localizeText(s.badge);
+    document.getElementById('obTitle').textContent = localizeText(s.title);
+    document.getElementById('obDesc').textContent = localizeText(s.desc);
+    document.getElementById('obNextBtn').textContent = localizeText(obStep < 3 ? 'Keyingi ➡️' : '✅ Tushunarli!');
+}
+function nextOnboardingStep() { if (obStep < 3) { obStep++; renderOb(); } else finishOnboarding(); }
+function finishOnboarding() { localStorage.setItem('iq_pay_onboarded_v1', '1'); closeModal('onboardingModal'); }
+
+let prefs = JSON.parse(localStorage.getItem('iq_ios27_prefs')) || { lang: 'uz', theme: 'dark', animations: true, glassAlpha: 11 };
+function applyPrefs() {
+    document.getElementById('langSelect').value = prefs.lang;
+    const dict = I18N[prefs.lang] || I18N.uz;
+    document.querySelectorAll('[data-i18n]').forEach(el => {
+        const k = el.getAttribute('data-i18n');
+        if (dict[k]) el.innerHTML = dict[k];
+    });
+    ['dark', 'light', 'system'].forEach(m => document.getElementById('theme-' + m).classList.toggle('active', prefs.theme === m));
+    let isDark = prefs.theme === 'dark' || (prefs.theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    document.body.classList.toggle('theme-light', !isDark);
+    document.getElementById('animToggle').checked = prefs.animations;
+    document.body.classList.toggle('no-anim', !prefs.animations);
+    document.documentElement.style.setProperty('--glass-alpha', (prefs.glassAlpha / 100).toFixed(2));
+    document.getElementById('glassAlphaLabel').textContent = prefs.glassAlpha + '%';
+
+    if (activeQuestions.length && !document.getElementById('quiz-active').classList.contains('hidden')) {
+        renderQ();
+    }
+}
+function updateGlassOpacity(v) { prefs.glassAlpha = Number(v); localStorage.setItem('iq_ios27_prefs', JSON.stringify(prefs)); applyPrefs(); }
+function changeLanguage(l) { prefs.lang = l; localStorage.setItem('iq_ios27_prefs', JSON.stringify(prefs)); applyPrefs(); }
+function setThemeMode(m) { prefs.theme = m; localStorage.setItem('iq_ios27_prefs', JSON.stringify(prefs)); applyPrefs(); }
+function toggleAnimations(v) { prefs.animations = v; localStorage.setItem('iq_ios27_prefs', JSON.stringify(prefs)); applyPrefs(); }
+
+let currentUser = null, userCards = [], selectedCardId = null, allQuestions = [], userWithdrawals = [], userReferrals = [], userTransfers = [];
+let appConfig = { minWithdraw: 50, minReferrals: 5, referralBonus: 15, ownTransferFee: 0, p2pTransferFee: 5 };
+let verifiedRecipient = null, lookupTimer = null, creatingAdminCard = false;
+let selectedDiff = 'easy', selectedStage = 1, activeQuestions = [], qIdx = 0, correctCnt = 0, earnedStars = 0, locked = false;
+let activeAdminPass = '', allAdminUsers = [], charts = {}, lastAdminData = null;
+
+// Statik grafik konfiguratsiyasi (Admin xohlagan grafik va qiymatlarni qo‘ya oladi)
+const DEFAULT_CHART_CFG = {
+    source: 'static',
+    feeType: 'bar',
+    dailyType: 'line',
+    labels: ['Dush', 'Sesh', 'Chor', 'Pay', 'Jum', 'Shan', 'Yak'],
+    feeVals: [45, 70, 60, 110, 95, 140, 180],
+    volVals: [900, 1400, 1200, 2200, 1900, 2800, 3600],
+    dailyVals: [12, 19, 15, 28, 34, 42, 55]
+};
+let chartCfg = JSON.parse(localStorage.getItem('iq_admin_chart_cfg_v1')) || { ...DEFAULT_CHART_CFG };
+
+function showToast(m) { const el = document.getElementById('toast'); el.textContent = localizeText(m); el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 2600); }
+function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+async function api(url, body = {}) {
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Server xatosi');
+    return data;
+}
+
+async function initApp() {
+    applyPrefs();
+    try {
+        const data = await api('/api/auth', {
+            initData: tg ? tg.initData : '',
+            fallbackUser: { id: 999000111, first_name: 'Sanat', last_name: 'Qozoqov', username: 'sanat_dev' }
+        });
+        currentUser = data.user;
+        userCards = data.cards || [];
+        if (userCards.length && !selectedCardId) selectedCardId = userCards[0].id;
+        allQuestions = data.questions;
+        userWithdrawals = data.withdrawals;
+        userReferrals = data.referrals;
+        userTransfers = data.transfers;
+        appConfig = data.config;
+        renderStagesGrid();
+        syncUI();
+        if (!localStorage.getItem('iq_pay_onboarded_v1')) openOnboarding(0);
+    } catch (err) { showToast('❌ ' + err.message); }
+}
+
+function syncUI() {
+    if (!currentUser) return;
+    document.getElementById('headerName').textContent = currentUser.full_name;
+    document.getElementById('headerMeta').textContent = `ID: ${currentUser.telegram_id}`;
+    document.getElementById('headerAvatar').textContent = currentUser.full_name.charAt(0).toUpperCase();
+    const primaryCard = userCards.find(c => c.is_primary) || userCards[0];
+    document.getElementById('headerStars').textContent = primaryCard ? `${primaryCard.balance} (Karta)` : `${currentUser.stars} (Hisob)`;
+    document.getElementById('emptyAccStars').textContent = `${currentUser.stars} ⭐`;
+
+    if (!userCards.length) {
+        document.getElementById('no-cards-state').classList.remove('hidden');
+        document.getElementById('active-cards-state').classList.add('hidden');
+    } else {
+        document.getElementById('no-cards-state').classList.add('hidden');
+        document.getElementById('active-cards-state').classList.remove('hidden');
+        document.getElementById('cardCountLabel').textContent = userCards.length;
+        if (!userCards.some(c => c.id === selectedCardId)) selectedCardId = userCards[0].id;
+        const activeCard = userCards.find(c => c.id === selectedCardId);
+        document.getElementById('selectedFromCardLabel').textContent = `•••• ${activeCard.card_number.slice(-4)}`;
+        document.getElementById('setPrimaryBtn').classList.toggle('hidden', !!activeCard.is_primary);
+        let html = userCards.map(c => `
+            <div class="bank-card theme-${c.card_theme || 'ocean'} ${c.id === selectedCardId ? 'selected' : ''}" onclick="selectedCardId=${c.id}; syncUI();">
+                <div style="display:flex; justify-content:space-between; margin-bottom:22px;"><b>${c.card_name}</b><span>${c.is_primary ? '⭐ Asosiy' : 'IQ Pay'}</span></div>
+                <div style="font-size:17px; font-weight:700; font-family:monospace; margin-bottom:18px;">${c.card_number}</div>
+                <div style="display:flex; justify-content:space-between;"><span style="font-size:11px;">${currentUser.full_name.toUpperCase()}</span><b style="color:#fbbf24;">${c.balance} ⭐</b></div>
+            </div>`).join('');
+        if (userCards.length < 3) html += `<div class="add-card-slot" onclick="openCreateCardModal(false)"><div style="font-size:28px;">➕</div><b>+ IQ Pay</b></div>`;
+        document.getElementById('cardsCarousel').innerHTML = html;
+    }
+    document.getElementById('transfersList').innerHTML = userTransfers.map(t => `<div class="list-item">${t.receiver_name} — ${t.amount} ⭐</div>`).join('') || '—';
+    document.getElementById('profPrimaryStars').textContent = primaryCard ? primaryCard.balance : currentUser.stars;
+    document.getElementById('profBestIq').textContent = currentUser.best_iq;
+    document.getElementById('profRefs').textContent = `${currentUser.referrals_count}/${appConfig.minReferrals}`;
+    document.getElementById('refCountVal').textContent = `${currentUser.referrals_count} / ${appConfig.minReferrals}`;
+    document.getElementById('refBonusVal').textContent = appConfig.referralBonus;
+    document.getElementById('refLinkInput').value = `https://t.me/${appConfig.botUsername || 'iq_stars_bot'}?start=ref_${currentUser.telegram_id}`;
+    document.getElementById('wdRequirementBox').innerHTML = `Min: <b>${appConfig.minWithdraw} ⭐</b> • Ref: <b>${currentUser.referrals_count}/${appConfig.minReferrals}</b>`;
+    document.getElementById('referralsList').innerHTML = userReferrals.map(r => `<div class="list-item">👤 ${r.full_name}</div>`).join('') || '—';
+    document.getElementById('userWithdrawList').innerHTML = userWithdrawals.map(w => `<div class="list-item">${w.amount} ⭐ — ${w.status}</div>`).join('') || '—';
+}
+
+function openCreateCardModal(isAdmin) { if (!currentUser) return showToast('❌ Sahifani yangilang!'); creatingAdminCard = isAdmin; document.getElementById('createCardModal').classList.add('open'); }
+async function submitCreateCard() {
+    try {
+        const res = await api('/api/cards/create', {
+            telegram_id: currentUser.telegram_id,
+            card_name: document.getElementById('newCardName').value,
+            card_theme: document.getElementById('newCardTheme').value,
+            is_admin_mode: creatingAdminCard,
+            admin_password: activeAdminPass
+        });
+        closeModal('createCardModal');
+        if (creatingAdminCard) { await refreshAdmin(); showToast('✅ Admin karta ochildi!'); }
+        else { currentUser = res.user; userCards = res.cards; selectedCardId = userCards[userCards.length - 1].id; syncUI(); showToast('✅ IQ Pay karta ochildi!'); }
+    } catch (e) { showToast('❌ ' + e.message); }
+}
+async function makeSelectedCardPrimary() {
+    const res = await api('/api/cards/set-primary', { telegram_id: currentUser.telegram_id, card_id: selectedCardId });
+    userCards = res.cards; syncUI(); showToast('⭐ Asosiy karta belgilandi!');
+}
+function handleRecipientLookup(val) {
+    clearTimeout(lookupTimer); verifiedRecipient = null; document.getElementById('recipientFoundBox').classList.add('hidden'); recalcTransferFee();
+    lookupTimer = setTimeout(async () => {
+        if (val.trim().length < 3) return;
+        const res = await api('/api/cards/lookup', { query: val, sender_id: currentUser.telegram_id });
+        if (res.found) {
+            verifiedRecipient = res.card;
+            document.getElementById('recOwnerName').textContent = res.card.owner_name;
+            document.getElementById('recCardNum').textContent = res.card.card_number;
+            document.getElementById('recTypeBadge').textContent = `${res.card.fee_percent}%`;
+            document.getElementById('recipientFoundBox').classList.remove('hidden');
+            recalcTransferFee();
+        }
+    }, 350);
+}
+function recalcTransferFee() {
+    const amt = parseInt(document.getElementById('trAmountInput').value, 10);
+    const box = document.getElementById('feeSummaryBox');
+    if (!verifiedRecipient || !amt || amt < 1) { box.classList.add('hidden'); return; }
+    const fee = Math.ceil((amt * verifiedRecipient.fee_percent) / 100);
+    document.getElementById('sumBase').textContent = amt + ' ⭐';
+    document.getElementById('sumFeePct').textContent = verifiedRecipient.fee_percent;
+    document.getElementById('sumFeeVal').textContent = fee + ' ⭐';
+    document.getElementById('sumTotal').textContent = (amt + fee) + ' ⭐';
+    box.classList.remove('hidden');
+}
+async function executeCardTransfer() {
+    if (!verifiedRecipient) return showToast('❌ Qabul qiluvchini kiriting!');
+    try {
+        const res = await api('/api/cards/transfer', {
+            sender_id: currentUser.telegram_id,
+            from_card_id: selectedCardId,
+            to_card_number: verifiedRecipient.card_number,
+            amount: document.getElementById('trAmountInput').value
+        });
+        userCards = res.cards; userTransfers = res.transfers;
+        document.getElementById('trAmountInput').value = '';
+        recalcTransferFee(); syncUI(); showToast('✅ O‘tkazildi!');
+    } catch (e) { showToast('❌ ' + e.message); }
+}
+
+function selectDifficulty(d) {
+    selectedDiff = d;
+    ['easy', 'medium', 'hard'].forEach(k => document.getElementById('diff-' + k).classList.toggle('active', k === d));
+    renderStagesGrid();
+}
+function renderStagesGrid() {
+    document.getElementById('stagesGrid').innerHTML = [1, 2, 3, 4, 5].map(s => `<button class="stage-btn ${selectedStage === s ? 'active' : ''}" onclick="selectedStage=${s}; renderStagesGrid();">#${s}</button>`).join('');
+}
+function startQuiz() {
+    activeQuestions = allQuestions.filter(q => q.difficulty === selectedDiff && Number(q.stage) === selectedStage);
+    if (!activeQuestions.length) return showToast('Savollar topilmadi!');
+    qIdx = 0; correctCnt = 0; earnedStars = 0; locked = false;
+    document.getElementById('quiz-intro').classList.add('hidden');
+    document.getElementById('quiz-result').classList.add('hidden');
+    document.getElementById('quiz-active').classList.remove('hidden');
+    renderQ();
+}
+function renderQ() {
+    locked = false;
+    const item = activeQuestions[qIdx];
+    const diffNames = { easy: 'OSON', medium: localizeText('O‘RTACHA'), hard: 'QIYIN' };
+    document.getElementById('qStageBadge').textContent = `${diffNames[selectedDiff]} • #${selectedStage} (${qIdx + 1}/${activeQuestions.length})`;
+    document.getElementById('qRewardTag').textContent = `+${item.stars} ⭐`;
+    document.getElementById('qText').textContent = localizeText(item.q);
+    const list = document.getElementById('optionsList'); list.innerHTML = '';
+    item.options.forEach((opt, i) => {
+        const b = document.createElement('button');
+        b.className = 'option-btn';
+        b.innerHTML = `<b>${String.fromCharCode(65 + i)}.</b> <span>${localizeText(opt)}</span>`;
+        b.onclick = () => pickOpt(i, b);
+        list.appendChild(b);
+    });
+}
+async function pickOpt(i, btn) {
+    if (locked) return; locked = true;
+    const item = activeQuestions[qIdx];
+    const btns = document.querySelectorAll('.option-btn');
+    if (i === item.answer) {
+        btn.classList.add('correct'); correctCnt++;
+        const res = await api('/api/earn-star', { telegram_id: currentUser.telegram_id, question_id: item.id });
+        currentUser.stars = res.stars; userCards = res.cards; earnedStars += res.added; syncUI();
+    } else {
+        btn.classList.add('wrong');
+        if (btns[item.answer]) btns[item.answer].classList.add('correct');
+    }
+    setTimeout(() => { qIdx++; if (qIdx < activeQuestions.length) renderQ(); else finishStage(); }, 600);
+}
+async function finishStage() {
+    const iq = Math.min(145, 85 + Math.round((correctCnt / activeQuestions.length) * 50));
+    const res = await api('/api/finish-test', { telegram_id: currentUser.telegram_id, iq_score: iq });
+    currentUser = res.user;
+    document.getElementById('resIq').textContent = iq;
+    document.getElementById('resCorrect').textContent = `${correctCnt}/${activeQuestions.length}`;
+    document.getElementById('resEarnedStars').textContent = earnedStars;
+    document.getElementById('quiz-active').classList.add('hidden');
+    document.getElementById('quiz-result').classList.remove('hidden');
+    syncUI();
+}
+function backToLevels() {
+    if (selectedStage < 5) selectedStage++;
+    renderStagesGrid();
+    document.getElementById('quiz-result').classList.add('hidden');
+    document.getElementById('quiz-intro').classList.remove('hidden');
+}
+async function submitWithdraw() {
+    try {
+        const res = await api('/api/withdraw', {
+            telegram_id: currentUser.telegram_id,
+            target_username: document.getElementById('wdUsername').value.trim(),
+            amount: document.getElementById('wdAmount').value
+        });
+        userCards = res.cards; userWithdrawals = res.withdrawals; syncUI(); showToast('✅ Yuborildi!');
+    } catch (e) { showToast('❌ ' + e.message); }
+}
+function copyRefLink() { navigator.clipboard?.writeText(document.getElementById('refLinkInput').value); showToast('📋 Nusxalandi!'); }
+function shareRefLink() { const url = `https://t.me/share/url?url=${encodeURIComponent(document.getElementById('refLinkInput').value)}`; if (tg) tg.openTelegramLink(url); else window.open(url); }
+function switchView(v) {
+    ['quiz', 'card', 'referral', 'profile', 'settings', 'admin'].forEach(id => document.getElementById('view-' + id).classList.add('hidden'));
+    ['quiz', 'card', 'referral', 'profile', 'settings'].forEach(id => document.getElementById('nav-' + id).classList.remove('active'));
+    document.getElementById('view-' + v).classList.remove('hidden');
+    if (document.getElementById('nav-' + v)) document.getElementById('nav-' + v).classList.add('active');
+    syncUI();
+}
+
+// ==================== ADMIN & CHARTS ====================
+let taps = 0, tapT = null;
+function handleSecretTap() { taps++; clearTimeout(tapT); tapT = setTimeout(() => taps = 0, 2000); if (taps >= 5) { taps = 0; document.getElementById('passwordModal').classList.add('open'); } }
+async function verifyAdminPass() { try { const pass = document.getElementById('adminPassInput').value; const data = await api('/api/admin/dashboard', { password: pass }); activeAdminPass = pass; closeModal('passwordModal'); renderAdmin(data); switchView('admin'); } catch (e) { showToast('❌ ' + e.message); } }
+async function refreshAdmin() { renderAdmin(await api('/api/admin/dashboard', { password: activeAdminPass })); }
+
+function renderAdminCharts(data) {
+    if (typeof Chart === 'undefined') return;
+    document.getElementById('cfgChartSource').value = chartCfg.source;
+    document.getElementById('cfgFeeChartType').value = chartCfg.feeType;
+    document.getElementById('cfgDailyChartType').value = chartCfg.dailyType;
+    document.getElementById('cfgChartLabels').value = chartCfg.labels.join(', ');
+    document.getElementById('cfgChartFeeVals').value = chartCfg.feeVals.join(', ');
+    document.getElementById('cfgChartVolVals').value = chartCfg.volVals.join(', ');
+    document.getElementById('cfgChartDailyVals').value = chartCfg.dailyVals.join(', ');
+
+    const isStatic = chartCfg.source === 'static';
+    document.getElementById('feeChartModeBadge').textContent = isStatic ? '📌 Statik' : '🔴 Jonli';
+    document.getElementById('dailyChartModeBadge').textContent = isStatic ? '📌 Statik' : '🔴 Jonli';
+
+    const labels = isStatic ? chartCfg.labels : (data.feeChartReport || []).map(x => x.day_label);
+    const feeVals = isStatic ? chartCfg.feeVals : (data.feeChartReport || []).map(x => Number(x.fee_sum));
+    const volVals = isStatic ? chartCfg.volVals : (data.feeChartReport || []).map(x => Number(x.volume_sum));
+    const dailyLabels = isStatic ? chartCfg.labels : (data.dailyReport || []).map(x => x.day_label);
+    const dailyVals = isStatic ? chartCfg.dailyVals : (data.dailyReport || []).map(x => Number(x.new_users));
+
+    const palette = ['#38bdf8', '#fbbf24', '#34d399', '#a855f7', '#fb7185', '#f97316', '#22d3ee'];
+    const isCircle1 = ['doughnut', 'polarArea'].includes(chartCfg.feeType);
+    const isCircle2 = ['doughnut', 'polarArea'].includes(chartCfg.dailyType);
+
+    if (charts.fee) charts.fee.destroy();
+    charts.fee = new Chart(document.getElementById('feeChart'), {
+        type: chartCfg.feeType,
+        data: {
+            labels: labels,
+            datasets: [
+                {
+                    label: 'IQ Pay Komissiya (⭐)',
+                    data: feeVals,
+                    backgroundColor: isCircle1 ? palette : 'rgba(251, 191, 36, 0.78)',
+                    borderColor: '#fbbf24',
+                    borderWidth: 2,
+                    borderRadius: 8,
+                    tension: 0.35
+                },
+                {
+                    label: 'O‘tkazma hajmi (⭐)',
+                    data: volVals,
+                    backgroundColor: isCircle1 ? palette : 'rgba(56, 189, 248, 0.68)',
+                    borderColor: '#38bdf8',
+                    borderWidth: 2,
+                    borderRadius: 8,
+                    tension: 0.35
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { labels: { color: '#94a3b8', font: { size: 11 } } } },
+            scales: isCircle1 ? {} : {
+                x: { ticks: { color: '#94a3b8' }, grid: { color: 'rgba(148,163,184,0.12)' } },
+                y: { ticks: { color: '#94a3b8' }, grid: { color: 'rgba(148,163,184,0.12)' } }
+            }
+        }
+    });
+
+    if (charts.daily) charts.daily.destroy();
+    charts.daily = new Chart(document.getElementById('dailyChart'), {
+        type: chartCfg.dailyType,
+        data: {
+            labels: dailyLabels,
+            datasets: [{
+                label: 'Faol foydalanuvchilar',
+                data: dailyVals,
+                backgroundColor: isCircle2 ? palette : 'rgba(52, 211, 153, 0.28)',
+                borderColor: '#34d399',
+                borderWidth: 2.5,
+                fill: true,
+                borderRadius: 8,
+                tension: 0.38
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { labels: { color: '#94a3b8', font: { size: 11 } } } },
+            scales: isCircle2 ? {} : {
+                x: { ticks: { color: '#94a3b8' }, grid: { color: 'rgba(148,163,184,0.12)' } },
+                y: { ticks: { color: '#94a3b8' }, grid: { color: 'rgba(148,163,184,0.12)' } }
+            }
+        }
+    });
+}
+
+function saveChartConfig() {
+    const parseNums = str => str.split(',').map(v => Number(v.trim()) || 0);
+    chartCfg = {
+        source: document.getElementById('cfgChartSource').value,
+        feeType: document.getElementById('cfgFeeChartType').value,
+        dailyType: document.getElementById('cfgDailyChartType').value,
+        labels: document.getElementById('cfgChartLabels').value.split(',').map(s => s.trim()).filter(Boolean),
+        feeVals: parseNums(document.getElementById('cfgChartFeeVals').value),
+        volVals: parseNums(document.getElementById('cfgChartVolVals').value),
+        dailyVals: parseNums(document.getElementById('cfgChartDailyVals').value)
+    };
+    localStorage.setItem('iq_admin_chart_cfg_v1', JSON.stringify(chartCfg));
+    if (lastAdminData) renderAdminCharts(lastAdminData);
+    showToast('📊 Grafik kartalari yangilandi!');
+}
+
+function resetChartConfig() {
+    chartCfg = { ...DEFAULT_CHART_CFG };
+    localStorage.setItem('iq_admin_chart_cfg_v1', JSON.stringify(chartCfg));
+    if (lastAdminData) renderAdminCharts(lastAdminData);
+    showToast('♻️ Standart statik grafik tiklandi!');
+}
+
+function renderAdmin(data) {
+    lastAdminData = data;
+    const s = data.stats;
+    document.getElementById('admOnlineTop').textContent = s.online_users;
+    document.getElementById('stOnline').textContent = s.online_users;
+    document.getElementById('stTotalUsers').textContent = s.total_users;
+    document.getElementById('stFeeEarned').textContent = s.total_fee_earned + ' ⭐';
+    document.getElementById('stTxVolume').textContent = s.total_tx_volume + ' ⭐';
+    document.getElementById('admOwnFee').value = data.config.ownTransferFee;
+    document.getElementById('admP2pFee').value = data.config.p2pTransferFee;
+    document.getElementById('admTgIdInput').value = data.config.adminTelegramId;
+    document.getElementById('admSubReqToggle').checked = data.config.subRequired;
+    document.getElementById('admProofCh').value = data.config.proofChannel;
+    document.getElementById('admMinRefs').value = data.config.minReferrals;
+    document.getElementById('admRefBonus').value = data.config.referralBonus;
+    document.getElementById('admMinWithdraw').value = data.config.minWithdraw;
+    document.getElementById('admBotUser').value = data.config.botUsername;
+
+    renderAdminCharts(data);
+
+    document.getElementById('adminCardsList').innerHTML = data.adminCards.map(c => `<div class="list-item">${c.card_name} (${c.card_number}) — <b>${c.balance} ⭐</b></div>`).join('') || '—';
+    allAdminUsers = data.users; renderAdminUsersList(allAdminUsers);
+    document.getElementById('adminQuestionsList').innerHTML = data.questions.map(q => `<div class="list-item">[${q.difficulty} #${q.stage}] ${localizeText(q.q)} <button class="btn btn-sm btn-danger" onclick="deleteQuestion(${q.id})">🗑</button></div>`).join('');
+    document.getElementById('adminWithdrawsList').innerHTML = data.withdrawals.map(w => `<div class="list-item">${w.full_name} — ${w.amount} ⭐ (${w.status})</div>`).join('') || '—';
+}
+function renderAdminUsersList(list) { document.getElementById('adminUsersList').innerHTML = list.map(u => `<div class="list-item"><b>${u.full_name}</b> (${u.telegram_id}) — ${u.stars} ⭐ <button class="btn btn-sm btn-success" onclick="admUserAct(${u.telegram_id},'add_stars',50)">+50⭐</button></div>`).join(''); }
+function filterAdminUsers() { const q = document.getElementById('userSearchInput').value.toLowerCase(); renderAdminUsersList(allAdminUsers.filter(u => u.full_name.toLowerCase().includes(q))); }
+async function admUserAct(telegram_id, action, amount = 0) { await api('/api/admin/user/action', { password: activeAdminPass, telegram_id, action, amount }); await refreshAdmin(); }
+async function saveQuestion() { await api('/api/admin/question', { password: activeAdminPass, difficulty: document.getElementById('admQDiff').value, stage: document.getElementById('admQStage').value, q: document.getElementById('admQText').value, options: document.getElementById('admQOptions').value.split(','), answer: parseInt(document.getElementById('admQCorrect').value, 10) - 1, stars: document.getElementById('admQStars').value }); await refreshAdmin(); }
+async function deleteQuestion(id) { await api('/api/admin/question/delete', { password: activeAdminPass, id }); await refreshAdmin(); }
+async function saveAdminSettings() { await api('/api/admin/settings', { password: activeAdminPass, ownTransferFee: document.getElementById('admOwnFee').value, p2pTransferFee: document.getElementById('admP2pFee').value, adminTelegramId: document.getElementById('admTgIdInput').value, subRequired: document.getElementById('admSubReqToggle').checked, proofChannel: document.getElementById('admProofCh').value, minReferrals: document.getElementById('admMinRefs').value, referralBonus: document.getElementById('admRefBonus').value, minWithdraw: document.getElementById('admMinWithdraw').value, botUsername: document.getElementById('admBotUser').value, newPassword: document.getElementById('admNewPass').value }); await refreshAdmin(); showToast('✅ Saqlandi!'); }
+function switchAdminTab(t, b) { document.querySelectorAll('.admin-tab').forEach(x => x.classList.remove('active')); b.classList.add('active'); ['stats', 'fintech', 'users', 'questions', 'withdraws', 'settings'].forEach(id => document.getElementById('admin-sec-' + id).classList.add('hidden')); document.getElementById('admin-sec-' + t).classList.remove('hidden'); if (t === 'stats' && lastAdminData) renderAdminCharts(lastAdminData); }
+function exitAdmin() { activeAdminPass = ''; initApp(); switchView('settings'); }
+
+initApp();
+</script>
+</body>
+</html>

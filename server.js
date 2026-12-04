@@ -1,0 +1,692 @@
+require('dotenv').config();
+const express = require('express');
+const mysql = require('mysql2/promise');
+const crypto = require('crypto');
+const path = require('path');
+const { Telegraf, Markup } = require('telegraf');
+const SEED_QUESTIONS = require('./seed_questions');
+
+const app = express();
+app.use(express.json());
+app.use(express.static(path.join(__dirname, 'public')));
+
+const pool = mysql.createPool({
+    host: process.env.DB_HOST,
+    user: process.env.DB_USER,
+    password: process.env.DB_PASS,
+    database: process.env.DB_NAME,
+    waitForConnections: true,
+    connectionLimit: 15
+});
+
+const bot = new Telegraf(process.env.BOT_TOKEN);
+
+async function initDB() {
+    const [[row]] = await pool.query('SELECT COUNT(*) AS cnt FROM questions');
+    if (row.cnt === 0) {
+        for (const [diff, stage, q, opts, ans, stars] of SEED_QUESTIONS) {
+            await pool.query(
+                'INSERT INTO questions (difficulty, stage, question_text, options_json, correct_index, stars_reward) VALUES (?, ?, ?, ?, ?, ?)',
+                [diff, stage, q, JSON.stringify(opts), ans, stars]
+            );
+        }
+    }
+}
+
+async function getSettingsMap() {
+    const [rows] = await pool.query('SELECT setting_key, setting_value FROM settings');
+    const map = {};
+    rows.forEach(r => { map[r.setting_key] = r.setting_value; });
+    return map;
+}
+
+// IQ Pay shaxsiy karta raqami generatsiyasi (7777 XXXX XXXX XXXX)
+async function generateUniqueCardNumber() {
+    while (true) {
+        const p1 = Math.floor(1000 + Math.random() * 9000);
+        const p2 = Math.floor(1000 + Math.random() * 9000);
+        const p3 = Math.floor(1000 + Math.random() * 9000);
+        const num = `7777 ${p1} ${p2} ${p3}`;
+        const [[exists]] = await pool.query('SELECT id FROM cards WHERE card_number = ?', [num]);
+        if (!exists) return num;
+    }
+}
+
+function verifyTelegramWebAppData(initData) {
+    if (!initData || !process.env.BOT_TOKEN) return null;
+    const urlParams = new URLSearchParams(initData);
+    const hash = urlParams.get('hash');
+    if (!hash) return null;
+    urlParams.delete('hash');
+    const dataCheckString = Array.from(urlParams.entries()).sort().map(([k, v]) => `${k}=${v}`).join('\n');
+    const secretKey = crypto.createHmac('sha256', 'WebAppData').update(process.env.BOT_TOKEN).digest();
+    const calculatedHash = crypto.createHmac('sha256', secretKey).update(dataCheckString).digest('hex');
+    if (calculatedHash !== hash) return null;
+    const userJson = urlParams.get('user');
+    return { user: userJson ? JSON.parse(userJson) : null, startParam: urlParams.get('start_param') || '' };
+}
+
+async function checkMandatorySubscription(userId) {
+    const cfg = await getSettingsMap();
+    if (cfg.sub_required !== '1') return { ok: true, missing: [] };
+    const [channels] = await pool.query('SELECT * FROM mandatory_channels');
+    if (!channels.length) return { ok: true, missing: [] };
+    const missing = [];
+    for (const ch of channels) {
+        const chatId = ch.channel_username.startsWith('@') ? ch.channel_username : '@' + ch.channel_username;
+        try {
+            const member = await bot.telegram.getChatMember(chatId, userId);
+            if (['left', 'kicked'].includes(member.status)) missing.push(ch);
+        } catch (e) { missing.push(ch); }
+    }
+    return { ok: missing.length === 0, missing };
+}
+
+function checkUserBanStatus(user) {
+    if (user.is_banned) return { banned: true, reason: 'Hisobingiz admin tomonidan bloklangan.' };
+    if (user.ban_until && new Date(user.ban_until) > new Date()) {
+        const diffMin = Math.ceil((new Date(user.ban_until) - new Date()) / 60000);
+        return { banned: true, reason: `Vaqtinchalik blok: yana ${diffMin} daqiqa qoldi.` };
+    }
+    return { banned: false };
+}
+
+// ==================== WEB APP API ====================
+app.post('/api/auth', async (req, res) => {
+    const conn = await pool.getConnection();
+    try {
+        const { initData, fallbackUser, refParam } = req.body;
+        let tgUser = null, startParam = refParam || '';
+
+        const verified = verifyTelegramWebAppData(initData);
+        if (verified && verified.user) {
+            tgUser = verified.user;
+            if (verified.startParam) startParam = verified.startParam;
+        } else if (fallbackUser) {
+            tgUser = fallbackUser;
+        }
+        if (!tgUser || !tgUser.id) return res.status(401).json({ error: 'Autentifikatsiya xatosi' });
+
+        const cfg = await getSettingsMap();
+        const refBonus = parseInt(cfg.referral_bonus || '15', 10);
+
+        await conn.beginTransaction();
+        const [[existing]] = await conn.query('SELECT * FROM users WHERE telegram_id = ? FOR UPDATE', [tgUser.id]);
+
+        const fullName = [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') || 'Foydalanuvchi';
+        const username = tgUser.username ? `@${tgUser.username.replace(/^@/, '')}` : '';
+        const photoUrl = tgUser.photo_url || '';
+
+        if (!existing) {
+            const parsedRef = parseInt(String(startParam).replace(/\D/g, ''), 10);
+            let validRef = null;
+            if (parsedRef && parsedRef !== Number(tgUser.id)) {
+                const [[refU]] = await conn.query('SELECT telegram_id FROM users WHERE telegram_id = ?', [parsedRef]);
+                if (refU) {
+                    validRef = refU.telegram_id;
+                    const [[refPrimaryCard]] = await conn.query('SELECT id FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC LIMIT 1', [validRef]);
+                    if (refPrimaryCard) {
+                        await conn.query('UPDATE cards SET balance = balance + ? WHERE id = ?', [refBonus, refPrimaryCard.id]);
+                        await conn.query('UPDATE users SET referrals_count = referrals_count + 1 WHERE telegram_id = ?', [validRef]);
+                    } else {
+                        await conn.query('UPDATE users SET referrals_count = referrals_count + 1, stars = stars + ? WHERE telegram_id = ?', [refBonus, validRef]);
+                    }
+                }
+            }
+            await conn.query(
+                `INSERT INTO users (telegram_id, full_name, username, photo_url, referred_by, last_seen)
+                 VALUES (?, ?, ?, ?, ?, NOW())`,
+                [tgUser.id, fullName, username, photoUrl, validRef]
+            );
+        } else {
+            await conn.query(
+                `UPDATE users SET full_name = ?, username = IF(? != '', ?, username), photo_url = IF(? != '', ?, photo_url), last_seen = NOW() WHERE telegram_id = ?`,
+                [fullName, username, username, photoUrl, photoUrl, tgUser.id]
+            );
+        }
+        await conn.commit();
+
+        const [[user]] = await pool.query('SELECT * FROM users WHERE telegram_id = ?', [tgUser.id]);
+        const banCheck = checkUserBanStatus(user);
+        if (banCheck.banned) return res.status(403).json({ error: banCheck.reason });
+
+        const subCheck = await checkMandatorySubscription(tgUser.id);
+        const [questions] = await pool.query('SELECT * FROM questions ORDER BY difficulty, stage, id ASC');
+        const [withdrawals] = await pool.query('SELECT * FROM withdrawals WHERE telegram_id = ? ORDER BY id DESC', [tgUser.id]);
+        const [referrals] = await pool.query('SELECT full_name, created_at FROM users WHERE referred_by = ? ORDER BY created_at DESC LIMIT 30', [tgUser.id]);
+        const [cards] = await pool.query('SELECT * FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC', [tgUser.id]);
+        const [transfers] = await pool.query('SELECT * FROM transfers WHERE sender_id = ? OR receiver_id = ? ORDER BY id DESC LIMIT 25', [tgUser.id, tgUser.id]);
+
+        res.json({
+            user,
+            cards,
+            subRequired: !subCheck.ok,
+            missingChannels: subCheck.missing,
+            questions: questions.map(q => ({
+                id: q.id,
+                difficulty: q.difficulty,
+                stage: q.stage,
+                q: q.question_text,
+                options: typeof q.options_json === 'string' ? JSON.parse(q.options_json) : q.options_json,
+                answer: q.correct_index,
+                stars: q.stars_reward
+            })),
+            withdrawals,
+            referrals,
+            transfers,
+            config: {
+                minWithdraw: parseInt(cfg.min_withdraw || '50', 10),
+                minReferrals: parseInt(cfg.min_referrals || '5', 10),
+                referralBonus: refBonus,
+                botUsername: cfg.bot_username || '',
+                ownTransferFee: parseFloat(cfg.own_transfer_fee || '0'),
+                p2pTransferFee: parseFloat(cfg.p2p_transfer_fee || '5')
+            }
+        });
+    } catch (err) {
+        await conn.rollback();
+        console.error(err);
+        res.status(500).json({ error: 'Server xatosi' });
+    } finally {
+        conn.release();
+    }
+});
+
+app.post('/api/ping', async (req, res) => {
+    if (req.body.telegram_id) {
+        await pool.query('UPDATE users SET last_seen = NOW() WHERE telegram_id = ?', [req.body.telegram_id]).catch(() => {});
+    }
+    res.json({ ok: true });
+});
+
+// Savol-javob: Karta yo'q bo'lsa users.stars ga, karta ochilgach Asosiy Kartaga tushadi
+app.post('/api/earn-star', async (req, res) => {
+    const conn = await pool.getConnection();
+    try {
+        const { telegram_id, question_id } = req.body;
+        const [[q]] = await conn.query('SELECT stars_reward FROM questions WHERE id = ?', [question_id]);
+        if (!q) { conn.release(); return res.status(404).json({ error: 'Savol topilmadi' }); }
+        const reward = Math.min(30, Math.max(7, Number(q.stars_reward)));
+
+        await conn.beginTransaction();
+        const [[primaryCard]] = await conn.query(
+            'SELECT id FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC LIMIT 1 FOR UPDATE',
+            [telegram_id]
+        );
+
+        let target = 'account';
+        if (primaryCard) {
+            await conn.query('UPDATE cards SET balance = balance + ? WHERE id = ?', [reward, primaryCard.id]);
+            await conn.query('UPDATE users SET last_seen = NOW() WHERE telegram_id = ?', [telegram_id]);
+            target = 'card';
+        } else {
+            await conn.query('UPDATE users SET stars = stars + ?, last_seen = NOW() WHERE telegram_id = ?', [reward, telegram_id]);
+        }
+        await conn.commit();
+
+        const [[user]] = await pool.query('SELECT stars FROM users WHERE telegram_id = ?', [telegram_id]);
+        const [cards] = await pool.query('SELECT * FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC', [telegram_id]);
+        res.json({ stars: user.stars, cards, added: reward, target });
+    } catch (e) {
+        await conn.rollback();
+        res.status(500).json({ error: 'Xatolik' });
+    } finally {
+        conn.release();
+    }
+});
+
+app.post('/api/finish-test', async (req, res) => {
+    try {
+        const { telegram_id, iq_score } = req.body;
+        await pool.query('UPDATE users SET tests_count = tests_count + 1, best_iq = GREATEST(best_iq, ?), last_seen = NOW() WHERE telegram_id = ?', [iq_score, telegram_id]);
+        const [[user]] = await pool.query('SELECT * FROM users WHERE telegram_id = ?', [telegram_id]);
+        res.json({ user });
+    } catch (e) {
+        res.status(500).json({ error: 'Xatolik' });
+    }
+});
+
+// ==================== IQ PAY KARTA & TRANZAKSIYA API ====================
+
+app.post('/api/cards/create', async (req, res) => {
+    const conn = await pool.getConnection();
+    try {
+        const { telegram_id, card_name, card_theme, is_admin_mode, admin_password } = req.body;
+        const cfg = await getSettingsMap();
+        const isAdmin = is_admin_mode && cfg.admin_pass === admin_password;
+
+        await conn.beginTransaction();
+        const [[user]] = await conn.query('SELECT * FROM users WHERE telegram_id = ? FOR UPDATE', [telegram_id]);
+        const [existingCards] = await conn.query('SELECT id FROM cards WHERE telegram_id = ? FOR UPDATE', [telegram_id]);
+
+        if (!isAdmin && existingCards.length >= 3) {
+            await conn.rollback();
+            return res.status(400).json({ error: 'Maksimal 3 ta IQ Pay karta ochish mumkin!' });
+        }
+
+        const isFirstCard = existingCards.length === 0;
+        const initialBalance = (!isAdmin && isFirstCard && user.stars > 0) ? user.stars : 0;
+
+        if (initialBalance > 0) {
+            await conn.query('UPDATE users SET stars = 0 WHERE telegram_id = ?', [telegram_id]);
+        }
+
+        const cardNumber = await generateUniqueCardNumber();
+        await conn.query(
+            'INSERT INTO cards (telegram_id, card_number, card_name, card_theme, balance, is_admin_card, is_primary) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [telegram_id, cardNumber, (card_name || 'IQ Pay Card').slice(0, 40), card_theme || 'ocean', initialBalance, isAdmin ? 1 : 0, isFirstCard ? 1 : 0]
+        );
+        await conn.commit();
+
+        const [[updatedUser]] = await pool.query('SELECT * FROM users WHERE telegram_id = ?', [telegram_id]);
+        const [cards] = await pool.query('SELECT * FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC', [telegram_id]);
+        res.json({ user: updatedUser, cards, transferredFromAccount: initialBalance });
+    } catch (e) {
+        await conn.rollback();
+        res.status(500).json({ error: 'Karta ochishda xatolik' });
+    } finally {
+        conn.release();
+    }
+});
+
+app.post('/api/cards/set-primary', async (req, res) => {
+    const conn = await pool.getConnection();
+    try {
+        const { telegram_id, card_id } = req.body;
+        await conn.beginTransaction();
+        await conn.query('UPDATE cards SET is_primary = 0 WHERE telegram_id = ?', [telegram_id]);
+        await conn.query('UPDATE cards SET is_primary = 1 WHERE id = ? AND telegram_id = ?', [card_id, telegram_id]);
+        await conn.commit();
+        const [cards] = await pool.query('SELECT * FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC', [telegram_id]);
+        res.json({ cards });
+    } catch (e) {
+        await conn.rollback();
+        res.status(500).json({ error: 'Xatolik' });
+    } finally {
+        conn.release();
+    }
+});
+
+// IQ Pay jonli qabul qiluvchi qidirish
+app.post('/api/cards/lookup', async (req, res) => {
+    try {
+        const { query, sender_id } = req.body;
+        const clean = String(query || '').trim();
+        const digitsOnly = clean.replace(/\s+/g, '');
+        if (clean.length < 3) return res.json({ found: false });
+
+        let cardRow = null;
+        if (/^\d{16}$/.test(digitsOnly)) {
+            const formatted = `${digitsOnly.slice(0, 4)} ${digitsOnly.slice(4, 8)} ${digitsOnly.slice(8, 12)} ${digitsOnly.slice(12, 16)}`;
+            const [[c]] = await pool.query(
+                `SELECT c.*, u.full_name, u.username FROM cards c JOIN users u ON c.telegram_id = u.telegram_id WHERE c.card_number = ?`,
+                [formatted]
+            );
+            cardRow = c;
+        } else {
+            const userQuery = clean.startsWith('@') ? clean : '@' + clean;
+            const [[c]] = await pool.query(
+                `SELECT c.*, u.full_name, u.username FROM cards c JOIN users u ON c.telegram_id = u.telegram_id
+                 WHERE u.username = ? OR u.telegram_id = ? ORDER BY c.is_primary DESC, c.id ASC LIMIT 1`,
+                [userQuery, clean]
+            );
+            cardRow = c;
+        }
+
+        if (!cardRow) return res.json({ found: false });
+
+        const cfg = await getSettingsMap();
+        const isOwn = Number(cardRow.telegram_id) === Number(sender_id);
+        const feePercent = isOwn ? parseFloat(cfg.own_transfer_fee || '0') : parseFloat(cfg.p2p_transfer_fee || '5');
+
+        res.json({
+            found: true,
+            card: {
+                id: cardRow.id,
+                card_number: cardRow.card_number,
+                card_name: cardRow.card_name,
+                owner_name: cardRow.full_name,
+                owner_username: cardRow.username,
+                is_own: isOwn,
+                fee_percent: feePercent
+            }
+        });
+    } catch (e) {
+        res.status(500).json({ found: false });
+    }
+});
+
+// IQ Pay kartadan kartaga o'tkazma + Admin komissiyasi
+app.post('/api/cards/transfer', async (req, res) => {
+    const conn = await pool.getConnection();
+    try {
+        const { sender_id, from_card_id, to_card_number, amount } = req.body;
+        const sendAmount = parseInt(amount, 10);
+        if (!sendAmount || sendAmount < 1) return res.status(400).json({ error: 'Miqdorni kiriting!' });
+
+        const cfg = await getSettingsMap();
+        await conn.beginTransaction();
+
+        const [[fromCard]] = await conn.query('SELECT * FROM cards WHERE id = ? AND telegram_id = ? FOR UPDATE', [from_card_id, sender_id]);
+        const [[toCard]] = await conn.query(
+            `SELECT c.*, u.full_name FROM cards c JOIN users u ON c.telegram_id = u.telegram_id WHERE c.card_number = ? FOR UPDATE`,
+            [to_card_number]
+        );
+
+        if (!fromCard || !toCard) { await conn.rollback(); return res.status(404).json({ error: 'Karta topilmadi!' }); }
+        if (fromCard.id === toCard.id) { await conn.rollback(); return res.status(400).json({ error: 'Bir xil kartaga o‘tkazib bo‘lmaydi!' }); }
+
+        const isOwn = Number(fromCard.telegram_id) === Number(toCard.telegram_id);
+        const feePercent = isOwn ? parseFloat(cfg.own_transfer_fee || '0') : parseFloat(cfg.p2p_transfer_fee || '5');
+        const feeAmount = Math.ceil((sendAmount * feePercent) / 100);
+        const totalDebit = sendAmount + feeAmount;
+
+        if (fromCard.balance < totalDebit) {
+            await conn.rollback();
+            return res.status(400).json({ error: `Kartada mablag‘ yetarli emas! (Jami komissiya bilan: ${totalDebit} ⭐)` });
+        }
+
+        await conn.query('UPDATE cards SET balance = balance - ? WHERE id = ?', [totalDebit, fromCard.id]);
+        await conn.query('UPDATE cards SET balance = balance + ? WHERE id = ?', [sendAmount, toCard.id]);
+
+        if (feeAmount > 0) {
+            const [[adminCard]] = await conn.query(
+                'SELECT id FROM cards WHERE is_admin_card = 1 OR telegram_id = ? ORDER BY is_admin_card DESC, is_primary DESC, id ASC LIMIT 1 FOR UPDATE',
+                [cfg.admin_telegram_id || 0]
+            );
+            if (adminCard && adminCard.id !== fromCard.id) {
+                await conn.query('UPDATE cards SET balance = balance + ? WHERE id = ?', [feeAmount, adminCard.id]);
+            }
+        }
+
+        await conn.query(
+            `INSERT INTO transfers (sender_id, sender_card, receiver_id, receiver_card, receiver_name, amount, fee_amount, transfer_type)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            [sender_id, fromCard.card_number, toCard.telegram_id, toCard.card_number, toCard.full_name, sendAmount, feeAmount, isOwn ? 'own' : 'p2p']
+        );
+
+        await conn.commit();
+
+        if (!isOwn) {
+            bot.telegram.sendMessage(
+                toCard.telegram_id,
+                `💳 <b>IQ Pay — Kartangizga o‘tkazma keldi!</b>\n\n📥 <b>Karta:</b> <code>${toCard.card_number}</code>\n💰 <b>Miqdor:</b> <b>+${sendAmount} ⭐</b>`,
+                { parse_mode: 'HTML' }
+            ).catch(() => {});
+        }
+
+        const [cards] = await pool.query('SELECT * FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC', [sender_id]);
+        const [transfers] = await pool.query('SELECT * FROM transfers WHERE sender_id = ? OR receiver_id = ? ORDER BY id DESC LIMIT 25', [sender_id, sender_id]);
+        res.json({ cards, transfers, feeAmount, totalDebit });
+    } catch (e) {
+        await conn.rollback();
+        res.status(500).json({ error: 'Tranzaksiya xatosi' });
+    } finally {
+        conn.release();
+    }
+});
+
+// Stars yechish so'rovi — Asosiy Kartadan yechiladi
+app.post('/api/withdraw', async (req, res) => {
+    const conn = await pool.getConnection();
+    try {
+        const { telegram_id, target_username, amount } = req.body;
+        const reqAmount = parseInt(amount, 10);
+        const cfg = await getSettingsMap();
+        const minWd = parseInt(cfg.min_withdraw || '50', 10);
+        const minRefs = parseInt(cfg.min_referrals || '5', 10);
+
+        await conn.beginTransaction();
+        const [[user]] = await conn.query('SELECT * FROM users WHERE telegram_id = ? FOR UPDATE', [telegram_id]);
+        const [[primaryCard]] = await conn.query(
+            'SELECT * FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC LIMIT 1 FOR UPDATE',
+            [telegram_id]
+        );
+
+        if (!primaryCard) {
+            await conn.rollback();
+            return res.status(400).json({ error: 'Avval Karta bo‘limida asosiy IQ Pay karta oching!' });
+        }
+        if (!user || user.referrals_count < minRefs) {
+            await conn.rollback();
+            return res.status(400).json({ error: `Kamida ${minRefs} ta referal kerak!` });
+        }
+        if (reqAmount < minWd || primaryCard.balance < reqAmount) {
+            await conn.rollback();
+            return res.status(400).json({ error: `Asosiy kartada mablag‘ yetarli emas! (Minimal: ${minWd} ⭐)` });
+        }
+
+        await conn.query('UPDATE cards SET balance = balance - ? WHERE id = ?', [reqAmount, primaryCard.id]);
+        await conn.query('INSERT INTO withdrawals (telegram_id, full_name, target_username, amount) VALUES (?, ?, ?, ?)', [telegram_id, user.full_name, target_username, reqAmount]);
+        await conn.commit();
+
+        const [cards] = await pool.query('SELECT * FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC', [telegram_id]);
+        const [withdrawals] = await pool.query('SELECT * FROM withdrawals WHERE telegram_id = ? ORDER BY id DESC', [telegram_id]);
+        res.json({ cards, withdrawals });
+    } catch (e) {
+        await conn.rollback();
+        res.status(500).json({ error: 'Xatolik' });
+    } finally {
+        conn.release();
+    }
+});
+
+// ==================== ADMIN API ====================
+async function checkAdmin(pass) {
+    const cfg = await getSettingsMap();
+    return cfg.admin_pass === pass;
+}
+
+app.post('/api/admin/dashboard', async (req, res) => {
+    try {
+        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Parol noto‘g‘ri!' });
+        const cfg = await getSettingsMap();
+
+        const [[stats]] = await pool.query(`
+            SELECT
+                COUNT(*) AS total_users,
+                COUNT(CASE WHEN last_seen >= NOW() - INTERVAL 2 MINUTE THEN 1 END) AS online_users,
+                COALESCE(SUM(stars), 0) AS total_user_stars,
+                COALESCE(SUM(tests_count), 0) AS total_tests,
+                COALESCE(SUM(referrals_count), 0) AS total_referrals
+            FROM users
+        `);
+        const [[wdStats]] = await pool.query(`SELECT COALESCE(SUM(CASE WHEN status = 'approved' THEN amount ELSE 0 END), 0) AS paid_stars FROM withdrawals`);
+        const [[txStats]] = await pool.query(`SELECT COUNT(*) AS total_tx_count, COALESCE(SUM(amount), 0) AS total_tx_volume, COALESCE(SUM(fee_amount), 0) AS total_fee_earned FROM transfers`);
+
+        const [dailyReport] = await pool.query(`SELECT DATE_FORMAT(created_at, '%d.%m') AS day_label, COUNT(*) AS new_users FROM users WHERE created_at >= CURDATE() - INTERVAL 6 DAY GROUP BY DATE(created_at), day_label ORDER BY DATE(created_at) ASC`);
+        const [feeChartReport] = await pool.query(`SELECT DATE_FORMAT(created_at, '%d.%m') AS day_label, COALESCE(SUM(fee_amount), 0) AS fee_sum, COALESCE(SUM(amount), 0) AS volume_sum FROM transfers WHERE created_at >= CURDATE() - INTERVAL 6 DAY GROUP BY DATE(created_at), day_label ORDER BY DATE(created_at) ASC`);
+
+        const [users] = await pool.query('SELECT * FROM users ORDER BY last_seen DESC LIMIT 150');
+        const [questions] = await pool.query('SELECT * FROM questions ORDER BY difficulty, stage, id ASC');
+        const [withdrawals] = await pool.query('SELECT * FROM withdrawals ORDER BY id DESC LIMIT 100');
+        const [adminCards] = await pool.query('SELECT * FROM cards WHERE is_admin_card = 1 OR telegram_id = ? ORDER BY id DESC', [cfg.admin_telegram_id || 0]);
+
+        res.json({
+            stats: { ...stats, ...wdStats, ...txStats },
+            dailyReport,
+            feeChartReport,
+            users,
+            adminCards,
+            questions: questions.map(q => ({
+                id: q.id, difficulty: q.difficulty, stage: q.stage, q: q.question_text,
+                options: typeof q.options_json === 'string' ? JSON.parse(q.options_json) : q.options_json,
+                answer: q.correct_index, stars: q.stars_reward
+            })),
+            withdrawals,
+            config: {
+                minWithdraw: parseInt(cfg.min_withdraw || '50', 10),
+                minReferrals: parseInt(cfg.min_referrals || '5', 10),
+                referralBonus: parseInt(cfg.referral_bonus || '15', 10),
+                botUsername: cfg.bot_username || '',
+                proofChannel: cfg.proof_channel || '',
+                subRequired: cfg.sub_required === '1',
+                ownTransferFee: parseFloat(cfg.own_transfer_fee || '0'),
+                p2pTransferFee: parseFloat(cfg.p2p_transfer_fee || '5'),
+                adminTelegramId: cfg.admin_telegram_id || ''
+            }
+        });
+    } catch (e) {
+        res.status(500).json({ error: 'Dashboard xatosi' });
+    }
+});
+
+app.post('/api/admin/user/action', async (req, res) => {
+    if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+    const { telegram_id, action, amount, minutes } = req.body;
+    if (action === 'add_stars') {
+        const [[card]] = await pool.query('SELECT id FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC LIMIT 1', [telegram_id]);
+        if (card) await pool.query('UPDATE cards SET balance = GREATEST(0, balance + ?) WHERE id = ?', [parseInt(amount, 10), card.id]);
+        else await pool.query('UPDATE users SET stars = GREATEST(0, stars + ?) WHERE telegram_id = ?', [parseInt(amount, 10), telegram_id]);
+    } else if (action === 'toggle_ban') {
+        await pool.query('UPDATE users SET is_banned = 1 - is_banned, ban_until = NULL WHERE telegram_id = ?', [telegram_id]);
+    } else if (action === 'timer_ban') {
+        const mins = parseInt(minutes, 10);
+        if (mins > 0) await pool.query('UPDATE users SET ban_until = DATE_ADD(NOW(), INTERVAL ? MINUTE) WHERE telegram_id = ?', [mins, telegram_id]);
+        else await pool.query('UPDATE users SET ban_until = NULL WHERE telegram_id = ?', [telegram_id]);
+    }
+    res.json({ ok: true });
+});
+
+app.post('/api/admin/question', async (req, res) => {
+    if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+    const { id, difficulty, stage, q, options, answer, stars } = req.body;
+    const clampedStars = Math.min(30, Math.max(7, parseInt(stars, 10) || 10));
+    const stg = Math.min(5, Math.max(1, parseInt(stage, 10) || 1));
+    if (id) await pool.query('UPDATE questions SET difficulty=?, stage=?, question_text=?, options_json=?, correct_index=?, stars_reward=? WHERE id=?', [difficulty, stg, q, JSON.stringify(options), answer, clampedStars, id]);
+    else await pool.query('INSERT INTO questions (difficulty, stage, question_text, options_json, correct_index, stars_reward) VALUES (?, ?, ?, ?, ?, ?)', [difficulty, stg, q, JSON.stringify(options), answer, clampedStars]);
+    res.json({ ok: true });
+});
+
+app.post('/api/admin/question/delete', async (req, res) => {
+    if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+    await pool.query('DELETE FROM questions WHERE id = ?', [req.body.id]);
+    res.json({ ok: true });
+});
+
+app.post('/api/admin/withdraw/process', async (req, res) => {
+    const conn = await pool.getConnection();
+    try {
+        const { password, id, action } = req.body;
+        if (!(await checkAdmin(password))) { conn.release(); return res.status(403).json({ error: 'Ruxsat yo‘q' }); }
+        await conn.beginTransaction();
+        const [[wd]] = await conn.query('SELECT * FROM withdrawals WHERE id = ? FOR UPDATE', [id]);
+        if (!wd || wd.status !== 'pending') { await conn.rollback(); return res.status(400).json({ error: 'Allaqachon bajarilgan' }); }
+        await conn.query('UPDATE withdrawals SET status = ? WHERE id = ?', [action, id]);
+        if (action === 'rejected') {
+            const [[card]] = await conn.query('SELECT id FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC LIMIT 1', [wd.telegram_id]);
+            if (card) await conn.query('UPDATE cards SET balance = balance + ? WHERE id = ?', [wd.amount, card.id]);
+            else await conn.query('UPDATE users SET stars = stars + ? WHERE telegram_id = ?', [wd.amount, wd.telegram_id]);
+        }
+        await conn.commit();
+
+        const cfg = await getSettingsMap();
+        if (action === 'approved') {
+            bot.telegram.sendMessage(wd.telegram_id, `✅ <b>IQ Pay — To‘lov amalga oshirildi!</b>\n💰 Miqdor: <b>${wd.amount} ⭐</b>`, { parse_mode: 'HTML' }).catch(() => {});
+            if (cfg.proof_channel) {
+                const proofCh = cfg.proof_channel.startsWith('@') ? cfg.proof_channel : '@' + cfg.proof_channel;
+                const proofText = `✅ <b>YANGI TO‘LOV AMALGA OSHIRILDI!</b>\n\n👤 <b>Foydalanuvchi:</b> ${wd.full_name}\n🆔 <b>ID:</b> <code>${wd.telegram_id}</code>\n📨 <b>Manzil:</b> ${wd.target_username}\n⭐ <b>Miqdor:</b> <b>${wd.amount} Stars</b>`;
+                bot.telegram.sendMessage(proofCh, proofText, { parse_mode: 'HTML' }).catch(() => {});
+            }
+        }
+        res.json({ ok: true });
+    } catch (e) {
+        await conn.rollback();
+        res.status(500).json({ error: 'Xatolik' });
+    } finally {
+        conn.release();
+    }
+});
+
+app.post('/api/admin/settings', async (req, res) => {
+    if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+    const { minWithdraw, minReferrals, referralBonus, botUsername, proofChannel, subRequired, ownTransferFee, p2pTransferFee, adminTelegramId, newPassword } = req.body;
+    const pairs = [
+        ['min_withdraw', String(Math.max(1, parseInt(minWithdraw, 10) || 50))],
+        ['min_referrals', String(Math.max(0, parseInt(minReferrals, 10) || 0))],
+        ['referral_bonus', String(Math.max(0, parseInt(referralBonus, 10) || 0))],
+        ['bot_username', String(botUsername || '').replace(/^@/, '')],
+        ['proof_channel', String(proofChannel || '').trim()],
+        ['sub_required', subRequired ? '1' : '0'],
+        ['own_transfer_fee', String(Math.max(0, parseFloat(ownTransferFee) || 0))],
+        ['p2p_transfer_fee', String(Math.max(0, parseFloat(p2pTransferFee) || 0))],
+        ['admin_telegram_id', String(adminTelegramId || '').trim()]
+    ];
+    if (newPassword && newPassword.trim()) pairs.push(['admin_pass', newPassword.trim()]);
+    for (const [k, v] of pairs) {
+        await pool.query('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)', [k, v]);
+    }
+    res.json({ ok: true });
+});
+
+// ==================== TELEGRAM BOT ====================
+function getMainMenuKeyboard() {
+    const webUrl = `${process.env.WEBAPP_URL || 'https://example.com'}?v=27`;
+    return Markup.keyboard([
+        [Markup.button.webApp('🧠 IQ Test & IQ Pay (Web App)', webUrl)],
+        ['👤 Shaxsiy Kabinet', '👥 Referal Tizimi'],
+        ['💳 Mening IQ Pay Kartalarim', '🏆 Top 10 Reyting']
+    ]).resize();
+}
+
+bot.start(async (ctx) => {
+    const u = ctx.from;
+    const payload = ctx.startPayload || '';
+    const fullName = [u.first_name, u.last_name].filter(Boolean).join(' ');
+    const username = u.username ? `@${u.username}` : '';
+    const cfg = await getSettingsMap();
+    const refBonus = parseInt(cfg.referral_bonus || '15', 10);
+
+    const [[existing]] = await pool.query('SELECT telegram_id FROM users WHERE telegram_id = ?', [u.id]);
+    if (!existing) {
+        const refId = parseInt(payload.replace(/\D/g, ''), 10);
+        let validRef = null;
+        if (refId && refId !== u.id) {
+            const [[refUser]] = await pool.query('SELECT telegram_id FROM users WHERE telegram_id = ?', [refId]);
+            if (refUser) {
+                validRef = refUser.telegram_id;
+                await pool.query('UPDATE users SET referrals_count = referrals_count + 1, stars = stars + ? WHERE telegram_id = ?', [refBonus, validRef]);
+            }
+        }
+        await pool.query('INSERT INTO users (telegram_id, full_name, username, referred_by, last_seen) VALUES (?, ?, ?, ?, NOW())', [u.id, fullName, username, validRef]);
+    }
+    await ctx.replyWithHTML(`👋 <b>Assalomu alaykum, ${u.first_name}!</b>\n\n🧠 <b>IQ Stars</b> va <b>IQ Pay</b> tizimiga xush kelibsiz!`, getMainMenuKeyboard());
+});
+
+bot.hears('💳 Mening IQ Pay Kartalarim', async (ctx) => {
+    const [cards] = await pool.query('SELECT * FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC', [ctx.from.id]);
+    if (!cards.length) {
+        return ctx.replyWithHTML('💳 Sizda hali ochilgan <b>IQ Pay</b> karta yo‘q.\n\nWeb App ichidagi <b>IQ Pay</b> bo‘limiga kirib bepul karta oching!');
+    }
+    let msg = '💳 <b>Sizning IQ Pay Kartalaringiz:</b>\n\n';
+    cards.forEach((c, i) => {
+        msg += `${i + 1}. <b>${c.card_name}</b> ${c.is_primary ? '⭐ (Asosiy)' : ''}\n🔢 <code>${c.card_number}</code>\n💰 Balans: <b>${c.balance} ⭐</b>\n\n`;
+    });
+    await ctx.replyWithHTML(msg);
+});
+
+bot.hears('👤 Shaxsiy Kabinet', async (ctx) => {
+    const [[u]] = await pool.query('SELECT * FROM users WHERE telegram_id = ?', [ctx.from.id]);
+    if (!u) return ctx.reply('/start bosing');
+    await ctx.replyWithHTML(`👤 <b>Kabinet</b>\n🆔 ID: <code>${u.telegram_id}</code>\n⭐ Hisobdagi Stars: <b>${u.stars} ⭐</b>\n🧠 Rekord IQ: ${u.best_iq}\n👥 Referallar: ${u.referrals_count}`);
+});
+
+bot.hears('👥 Referal Tizimi', async (ctx) => {
+    const cfg = await getSettingsMap();
+    const botUser = cfg.bot_username || ctx.botInfo.username;
+    await ctx.replyWithHTML(`👥 <b>Referal Havolangiz:</b>\n<code>https://t.me/${botUser}?start=ref_${ctx.from.id}</code>`);
+});
+
+bot.hears('🏆 Top 10 Reyting', async (ctx) => {
+    const [rows] = await pool.query('SELECT full_name, best_iq, stars FROM users ORDER BY best_iq DESC, stars DESC LIMIT 10');
+    let msg = '🏆 <b>Top 10 IQ Egalari:</b>\n\n';
+    rows.forEach((r, i) => { msg += `${i + 1}. <b>${r.full_name}</b> — ${r.best_iq} IQ\n`; });
+    await ctx.replyWithHTML(msg);
+});
+
+initDB().then(() => {
+    app.listen(process.env.PORT || 3000, () => {
+        console.log(`🚀 IQ Stars & IQ Pay Server http://localhost:${process.env.PORT || 3000} da ishga tushdi`);
+    });
+    bot.launch().catch(err => console.error('Bot xatosi:', err.message));
+});
