@@ -177,15 +177,21 @@ function verifyTelegramWebAppData(initData) {
 async function checkMandatorySubscription(userId) {
     const cfg = await getSettingsMap();
     if (cfg.sub_required !== '1') return { ok: true, missing: [] };
-    const [channels] = await pool.query('SELECT * FROM mandatory_channels');
+    const [channels] = await pool.query('SELECT * FROM mandatory_channels ORDER BY id ASC');
     if (!channels.length) return { ok: true, missing: [] };
     const missing = [];
     for (const ch of channels) {
-        const chatId = ch.channel_username.startsWith('@') ? ch.channel_username : '@' + ch.channel_username;
+        const raw = String(ch.channel_username || '').trim();
+        const chatId = /^-?\d+$/.test(raw) ? raw : (raw.startsWith('@') ? raw : '@' + raw);
+        const url = ch.invite_link && ch.invite_link.trim()
+            ? ch.invite_link.trim()
+            : (raw.startsWith('@') ? `https://t.me/${raw.slice(1)}` : `https://t.me/${raw}`);
         try {
             const member = await bot.telegram.getChatMember(chatId, userId);
-            if (['left', 'kicked'].includes(member.status)) missing.push(ch);
-        } catch (e) { missing.push(ch); }
+            if (['left', 'kicked'].includes(member.status)) missing.push({ ...ch, url });
+        } catch (e) {
+            missing.push({ ...ch, url });
+        }
     }
     return { ok: missing.length === 0, missing };
 }
@@ -703,17 +709,24 @@ app.post('/api/admin/withdraw/process', async (req, res) => {
 
 app.post('/api/admin/settings', async (req, res) => {
     if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
-    const { minWithdraw, minReferrals, referralBonus, botUsername, proofChannel, subRequired, ownTransferFee, p2pTransferFee, adminTelegramId, newPassword } = req.body;
+    const {
+        minWithdraw, minReferrals, referralBonus, botUsername, proofChannel,
+        subRequired, ownTransferFee, p2pTransferFee, adminTelegramId, newPassword,
+        fakeOtvizEnabled, fakeOtvizInterval
+    } = req.body;
+    const intervalMin = Math.min(360, Math.max(1, parseInt(fakeOtvizInterval, 10) || 15));
     const pairs = [
         ['min_withdraw', String(Math.max(1, parseInt(minWithdraw, 10) || 50))],
         ['min_referrals', String(Math.max(0, parseInt(minReferrals, 10) || 0))],
         ['referral_bonus', String(Math.max(0, parseInt(referralBonus, 10) || 0))],
-        ['bot_username', String(botUsername || '').replace(/^@/, '')],
+        ['bot_username', String(botUsername || '').replace(/^@/, '').trim()],
         ['proof_channel', String(proofChannel || '').trim()],
         ['sub_required', subRequired ? '1' : '0'],
         ['own_transfer_fee', String(Math.max(0, parseFloat(ownTransferFee) || 0))],
         ['p2p_transfer_fee', String(Math.max(0, parseFloat(p2pTransferFee) || 0))],
-        ['admin_telegram_id', String(adminTelegramId || '').trim()]
+        ['admin_telegram_id', String(adminTelegramId || '').trim()],
+        ['fake_otviz_enabled', fakeOtvizEnabled ? '1' : '0'],
+        ['fake_otviz_interval', String(intervalMin)]
     ];
     if (newPassword && newPassword.trim()) pairs.push(['admin_pass', newPassword.trim()]);
     for (const [k, v] of pairs) {
@@ -722,7 +735,112 @@ app.post('/api/admin/settings', async (req, res) => {
     res.json({ ok: true });
 });
 
-// ==================== TELEGRAM BOT (100% INLINE KEYBOARD) ====================
+// Majburiy obuna kanallarini boshqarish
+app.get('/api/admin/channels', async (req, res) => {
+    const [rows] = await pool.query('SELECT * FROM mandatory_channels ORDER BY id ASC');
+    res.json({ channels: rows });
+});
+
+app.post('/api/admin/channels/add', async (req, res) => {
+    if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+    const title = String(req.body.title || 'Kanal').trim();
+    const channel_username = String(req.body.channel_username || '').trim();
+    const invite_link = String(req.body.invite_link || '').trim();
+    if (!channel_username) return res.status(400).json({ error: 'Kanal @username yoki ID kiriting' });
+    await pool.query(
+        'INSERT INTO mandatory_channels (title, channel_username, invite_link) VALUES (?, ?, ?)',
+        [title, channel_username, invite_link]
+    );
+    const [channels] = await pool.query('SELECT * FROM mandatory_channels ORDER BY id ASC');
+    res.json({ ok: true, channels });
+});
+
+app.post('/api/admin/channels/delete', async (req, res) => {
+    if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+    await pool.query('DELETE FROM mandatory_channels WHERE id = ?', [req.body.id]);
+    const [channels] = await pool.query('SELECT * FROM mandatory_channels ORDER BY id ASC');
+    res.json({ ok: true, channels });
+});
+
+app.post('/api/admin/otviz/test', async (req, res) => {
+    if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+    const sent = await sendOtvizPost({ isFake: true });
+    if (!sent.ok) return res.status(400).json({ error: sent.error });
+    res.json({ ok: true });
+});
+
+
+// ==================== OTVIZ (ISBOT) KANALI VA TAYMER ====================
+const FAKE_NAMES = [
+    "Jasurbek Karimov", "Madina Aliyeva", "Sardor Tursunov", "Nilufar Rahmonova",
+    "Azizbek Qodirov", "Sevara Ismoilova", "Bekzod Xolmatov", "Dilnoza Usmonova",
+    "Shohruh Mirzayev", "Zarina Yusupova", "Javohir Abdullayev", "Mohira Soliyeva",
+    "Dostonbek Normatov", "Guli Ergasheva", "Ulug‘bek Saidov", "Kamola Hamidova",
+    "Otabek Toshmatov", "Shahzoda Rustamova", "Boburjon Alimov", "Rayhona Sodiqova",
+    "Sanjar Rasulov", "Munisa Sharipova", "Temur Xasanov", "Nargiza Jo‘rayeva"
+];
+const FAKE_AMOUNTS = [50, 65, 75, 80, 100, 120, 150, 175, 200, 250, 300, 350, 400, 450];
+
+async function sendOtvizPost({ isFake = true, fullName = "", telegramId = "", amount = 0 } = {}) {
+    try {
+        const cfg = await getSettingsMap();
+        const ch = String(cfg.proof_channel || "").trim();
+        if (!ch) return { ok: false, error: "Otviz kanali kiritilmagan" };
+
+        const chatId = /^-?\d+$/.test(ch) ? ch : (ch.startsWith("@") ? ch : "@" + ch);
+        const botUser = (cfg.bot_username || (bot.botInfo && bot.botInfo.username) || "").replace(/^@/, "");
+        const appLink = botUser ? `https://t.me/${botUser}?startapp=otviz` : getWebAppUrl();
+
+        const userName = isFake
+            ? FAKE_NAMES[Math.floor(Math.random() * FAKE_NAMES.length)]
+            : (fullName || "Foydalanuvchi");
+        const starsVal = isFake
+            ? FAKE_AMOUNTS[Math.floor(Math.random() * FAKE_AMOUNTS.length)]
+            : amount;
+        const rawId = isFake
+            ? String(Math.floor(100000000 + Math.random() * 899999999))
+            : String(telegramId);
+        const maskedId = rawId.length >= 6 ? `${rawId.slice(0, 3)}***${rawId.slice(-3)}` : rawId;
+
+        const nowStr = new Date().toLocaleTimeString("uz-UZ", { timeZone: "Asia/Tashkent", hour: "2-digit", minute: "2-digit" });
+
+        const text =
+            `✅ <b>YANGI TO‘LOV AMALGA OSHIRILDI!</b>\n\n` +
+            `👤 <b>Foydalanuvchi:</b> ${userName}\n` +
+            `🆔 <b>ID:</b> <code>${maskedId}</code>\n` +
+            `⭐ <b>Yechib olingan summa:</b> <b>${starsVal} Stars</b>\n` +
+            `🕒 <b>Vaqt:</b> ${nowStr}\n` +
+            `📌 <b>Holat:</b> Muvaffaqiyatli to‘landi ✅`;
+
+        await bot.telegram.sendMessage(chatId, text, {
+            parse_mode: "HTML",
+            reply_markup: {
+                inline_keyboard: [
+                    [makeBtn("Botga o‘tish", appLink, { url: appLink, emojiId: "5368324170671202286", style: "primary" })]
+                ]
+            }
+        });
+        return { ok: true };
+    } catch (e) {
+        console.error("Otviz yuborish xatosi:", e.message);
+        return { ok: false, error: e.message };
+    }
+}
+
+let lastFakeOtvizAt = 0;
+setInterval(async () => {
+    try {
+        const cfg = await getSettingsMap();
+        if (cfg.fake_otviz_enabled !== "1" || !cfg.proof_channel) return;
+        const intervalMin = Math.min(360, Math.max(1, parseInt(cfg.fake_otviz_interval || "15", 10)));
+        if (Date.now() - lastFakeOtvizAt >= intervalMin * 60 * 1000) {
+            lastFakeOtvizAt = Date.now();
+            await sendOtvizPost({ isFake: true });
+        }
+    } catch (e) {}
+}, 20 * 1000);
+
+// ==================== TELEGRAM BOT (100% INLINE KEYBOARD + MAJBURIY OBUNA) ====================
 const EMOJI_IDS = {
     APP: "5368324170671202286",
     PROFILE: "5373012449597335010",
@@ -740,18 +858,39 @@ function makeBtn(text, dataOrUrl, opts = {}) {
     else if (opts.url) btn.url = dataOrUrl;
     else btn.callback_data = dataOrUrl;
 
-    if (opts.emojiId && /^\d+$/.test(opts.emojiId)) {
-        btn.icon_custom_emoji_id = opts.emojiId;
-    }
-    if (opts.style) {
-        btn.style = opts.style;
-    }
+    if (opts.emojiId && /^\d+$/.test(opts.emojiId)) btn.icon_custom_emoji_id = opts.emojiId;
+    if (opts.style) btn.style = opts.style;
     return btn;
 }
 
 function getWebAppUrl() {
     const base = process.env.WEBAPP_URL || process.env.RENDER_EXTERNAL_URL || "https://iq-stars-app.onrender.com";
-    return `${base.replace(/\/$/, "")}?v=32`;
+    return `${base.replace(/\/$/, "")}?v=35`;
+}
+
+function getSubscriptionKeyboard(missingChannels) {
+    const rows = missingChannels.map((ch, idx) => [
+        makeBtn(`➕ ${ch.title || `${idx + 1}-kanalga obuna bo‘lish`}`, ch.url, { url: ch.url, style: "primary" })
+    ]);
+    rows.push([makeBtn("✅ Obunani tekshirish", "check_sub", { style: "success" })]);
+    return { reply_markup: { inline_keyboard: rows } };
+}
+
+async function ensureBotSubscribed(ctx, edit = false) {
+    const sub = await checkMandatorySubscription(ctx.from.id);
+    if (sub.ok) return true;
+    const text =
+        `📢 <b>Botdan foydalanish uchun quyidagi kanallarga obuna bo‘ling:</b>\n\n` +
+        `<i>Barcha kanallarga a’zo bo‘lgach, pastdagi «✅ Obunani tekshirish» tugmasini bosing.</i>`;
+    const kb = getSubscriptionKeyboard(sub.missing);
+    if (edit) {
+        await ctx.editMessageText(text, { parse_mode: "HTML", ...kb }).catch(async () => {
+            await ctx.replyWithHTML(text, kb);
+        });
+    } else {
+        await ctx.replyWithHTML(text, kb);
+    }
+    return false;
 }
 
 function getInlineMainMenu() {
@@ -809,22 +948,36 @@ bot.start(async (ctx) => {
         await pool.query("INSERT INTO users (telegram_id, full_name, username, referred_by, last_seen) VALUES (?, ?, ?, ?, NOW())", [u.id, fullName, username, validRef]);
     }
 
-    // Pastki oddiy tugmalarni (ReplyKeyboard) butunlay o‘chirib tashlaymiz
     const rmMsg = await ctx.reply(".", { reply_markup: { remove_keyboard: true } }).catch(() => null);
     if (rmMsg) await ctx.deleteMessage(rmMsg.message_id).catch(() => {});
+
+    if (!(await ensureBotSubscribed(ctx, false))) return;
 
     const text = `<b>Assalomu alaykum, ${u.first_name}!</b>\n\n<b>IQ Stars</b> va <b>IQ Pay</b> rasmiy platformasiga xush kelibsiz!\n\n<i>Mantiqiy savollarga javob bering, Stars yig‘ing va IQ Pay kartangiz orqali boshqaring.</i>\n\nKerakli bo‘limni tanlang:`;
     await ctx.replyWithHTML(text, getInlineMainMenu());
 });
 
+bot.action("check_sub", async (ctx) => {
+    const sub = await checkMandatorySubscription(ctx.from.id);
+    if (!sub.ok) {
+        await ctx.answerCbQuery("❌ Hali barcha kanallarga obuna bo‘lmadingiz!", { show_alert: true });
+        return;
+    }
+    await ctx.answerCbQuery("✅ Obuna tasdiqlandi!");
+    const text = `✅ <b>Obuna tasdiqlandi!</b>\n\n<b>IQ Stars & IQ Pay</b> bo‘limlaridan birini tanlang:`;
+    await ctx.editMessageText(text, { parse_mode: "HTML", ...getInlineMainMenu() }).catch(() => {});
+});
+
 bot.action("menu_home", async (ctx) => {
     await ctx.answerCbQuery().catch(() => {});
+    if (!(await ensureBotSubscribed(ctx, true))) return;
     const text = `<b>Asosiy menyu</b>\n\n<b>IQ Stars & IQ Pay</b> bo‘limlaridan birini tanlang:`;
     await ctx.editMessageText(text, { parse_mode: "HTML", ...getInlineMainMenu() }).catch(() => {});
 });
 
 bot.action("menu_profile", async (ctx) => {
     await ctx.answerCbQuery().catch(() => {});
+    if (!(await ensureBotSubscribed(ctx, true))) return;
     const [[u]] = await pool.query("SELECT * FROM users WHERE telegram_id = ?", [ctx.from.id]);
     if (!u) return ctx.answerCbQuery("Avval /start bosing", { show_alert: true });
     const [cards] = await pool.query("SELECT COALESCE(SUM(balance), 0) AS card_sum, COUNT(*) AS cnt FROM cards WHERE telegram_id = ?", [ctx.from.id]);
@@ -834,6 +987,7 @@ bot.action("menu_profile", async (ctx) => {
 
 bot.action("menu_cards", async (ctx) => {
     await ctx.answerCbQuery().catch(() => {});
+    if (!(await ensureBotSubscribed(ctx, true))) return;
     const [cards] = await pool.query("SELECT * FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC", [ctx.from.id]);
     let text = "<b>Sizning IQ Pay Kartalaringiz</b>\n\n";
     if (!cards.length) {
@@ -848,6 +1002,7 @@ bot.action("menu_cards", async (ctx) => {
 
 bot.action("menu_ref", async (ctx) => {
     await ctx.answerCbQuery().catch(() => {});
+    if (!(await ensureBotSubscribed(ctx, true))) return;
     const cfg = await getSettingsMap();
     const botUser = cfg.bot_username || ctx.botInfo.username;
     const bonus = cfg.referral_bonus || "15";
@@ -857,6 +1012,7 @@ bot.action("menu_ref", async (ctx) => {
 
 bot.action("menu_top", async (ctx) => {
     await ctx.answerCbQuery().catch(() => {});
+    if (!(await ensureBotSubscribed(ctx, true))) return;
     const [rows] = await pool.query("SELECT full_name, best_iq FROM users ORDER BY best_iq DESC, stars DESC LIMIT 10");
     let text = "<b>Top 10 IQ Egalari</b>\n\n";
     if (!rows.length) text += "Hozircha reyting bo‘sh.";
@@ -868,6 +1024,7 @@ bot.action("menu_top", async (ctx) => {
 
 bot.action("menu_withdraw", async (ctx) => {
     await ctx.answerCbQuery().catch(() => {});
+    if (!(await ensureBotSubscribed(ctx, true))) return;
     const cfg = await getSettingsMap();
     const text = `<b>Stars Yechib Olish</b>\n\n<b>Minimal yechish:</b> ${cfg.min_withdraw || 50} ⭐\n<b>Minimal referal:</b> ${cfg.min_referrals || 5} ta\n\nYechish uchun ilovani ochib <b>Profil</b> bo‘limidan so‘rov yuboring:`;
     await ctx.editMessageText(text, { parse_mode: "HTML", ...getBackToMenuKeyboard() }).catch(() => {});
@@ -875,13 +1032,14 @@ bot.action("menu_withdraw", async (ctx) => {
 
 bot.action("menu_rules", async (ctx) => {
     await ctx.answerCbQuery().catch(() => {});
+    if (!(await ensureBotSubscribed(ctx, true))) return;
     const text = `<b>Loyiha Qoidalari</b>\n\n1. IQ testlardan o‘ting va har bir to‘g‘ri javob uchun <b>Stars</b> ishlang.\n2. <b>IQ Pay</b> karta ochib, do‘stlaringizga Stars o‘tkazing.\n3. Yig‘ilgan Starslarni Telegram hisobingizga yechib oling.`;
     await ctx.editMessageText(text, { parse_mode: "HTML", ...getBackToMenuKeyboard() }).catch(() => {});
 });
 
-// Oddiy matn yuborilsa ham faqat Inline menyuni qaytaramiz
 bot.on("text", async (ctx) => {
     if (ctx.message.text.startsWith("/")) return;
+    if (!(await ensureBotSubscribed(ctx, false))) return;
     await ctx.replyWithHTML("Kerakli bo‘limni quyidagi tugmalar orqali tanlang:", getInlineMainMenu());
 });
 

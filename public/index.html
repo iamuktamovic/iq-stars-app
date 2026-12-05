@@ -549,14 +549,56 @@
         <div id="admin-sec-withdraws" class="glass-panel hidden"><div id="adminWithdrawsList"></div></div>
         <div id="admin-sec-settings" class="glass-panel hidden">
             <div class="setting-row"><b>📢 Majburiy obuna</b><label class="switch"><input type="checkbox" id="admSubReqToggle"><span class="slider"></span></label></div>
-            <div class="form-group"><label>Isbot kanali</label><input type="text" id="admProofCh" class="input"></div>
+
+            <div style="background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.1); border-radius:12px; padding:10px; margin-bottom:12px;">
+                <div style="font-size:12px; font-weight:700; margin-bottom:8px;">📋 Majburiy obuna kanallari (xohlagancha qo‘shing):</div>
+                <div class="form-group"><input type="text" id="admChTitle" class="input" placeholder="Kanal nomi (masalan: Asosiy kanal)"></div>
+                <div class="form-group"><input type="text" id="admChUser" class="input" placeholder="@username yoki -1001234567890"></div>
+                <div class="form-group"><input type="text" id="admChLink" class="input" placeholder="Havola (ixtiyoriy: https://t.me/+...)"></div>
+                <button class="btn btn-sm btn-success" onclick="addMandatoryChannel()">➕ Kanal qo‘shish</button>
+                <div id="admChannelsList" style="margin-top:10px;"></div>
+            </div>
+
+            <div style="background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.1); border-radius:12px; padding:10px; margin-bottom:12px;">
+                <div class="form-group"><label>🧾 Otviz (Isbot) kanali (@username yoki -100...)</label><input type="text" id="admProofCh" class="input" placeholder="@iqstars_otviz"></div>
+                <div class="setting-row"><b>🤖 Soxta Otviz (Avto-isbot)</b><label class="switch"><input type="checkbox" id="admFakeOtvizToggle"><span class="slider"></span></label></div>
+                <div class="form-group">
+                    <label>⏱ Soxta Otviz taymeri (1 min — 360 min / 6 soat)</label>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
+                        <button type="button" class="btn btn-sm btn-outline" onclick="setOtvizMin(1)">1 min</button>
+                        <button type="button" class="btn btn-sm btn-outline" onclick="setOtvizMin(2)">2 min</button>
+                        <button type="button" class="btn btn-sm btn-outline" onclick="setOtvizMin(5)">5 min</button>
+                        <button type="button" class="btn btn-sm btn-outline" onclick="setOtvizMin(15)">15 min</button>
+                        <button type="button" class="btn btn-sm btn-outline" onclick="setOtvizMin(30)">30 min</button>
+                        <button type="button" class="btn btn-sm btn-outline" onclick="setOtvizMin(40)">40 min</button>
+                        <button type="button" class="btn btn-sm btn-outline" onclick="setOtvizMin(60)">1 soat</button>
+                        <button type="button" class="btn btn-sm btn-outline" onclick="setOtvizMin(180)">3 soat</button>
+                        <button type="button" class="btn btn-sm btn-outline" onclick="setOtvizMin(360)">6 soat</button>
+                    </div>
+                    <input type="number" id="admFakeOtvizMin" class="input" min="1" max="360" placeholder="Daqiqa (1 - 360)">
+                </div>
+                <button type="button" class="btn btn-sm btn-outline" onclick="sendTestOtviz()">⚡ Hozir 1 ta test otviz yuborish</button>
+            </div>
+
             <div class="form-group"><label>Min referal</label><input type="number" id="admMinRefs" class="input"></div>
             <div class="form-group"><label>Referal bonus</label><input type="number" id="admRefBonus" class="input"></div>
             <div class="form-group"><label>Min yechish</label><input type="number" id="admMinWithdraw" class="input"></div>
-            <div class="form-group"><label>Bot @username</label><input type="text" id="admBotUser" class="input"></div>
+            <div class="form-group"><label>Bot @username (masalan: iqstars_bot)</label><input type="text" id="admBotUser" class="input"></div>
             <div class="form-group"><label>Yangi parol</label><input type="text" id="admNewPass" class="input"></div>
             <button class="btn" onclick="saveAdminSettings()">💾 Saqlash</button>
         </div>
+    </div>
+</div>
+
+
+<!-- MANDATORY SUBSCRIPTION MODAL -->
+<div class="modal-backdrop" id="subModal" style="z-index:9999;">
+    <div class="glass-panel" style="width:100%; max-width:390px; text-align:center;">
+        <div style="font-size:44px; margin-bottom:8px;">📢</div>
+        <h3 style="font-size:18px; margin-bottom:6px;">Majburiy obuna</h3>
+        <p style="font-size:13px; color:var(--hint); line-height:1.5; margin-bottom:14px;">Ilovadan foydalanish uchun quyidagi kanallarga obuna bo‘ling va «Tekshirish» tugmasini bosing:</p>
+        <div id="subChannelsContainer" style="display:flex; flex-direction:column; gap:8px; margin-bottom:14px;"></div>
+        <button class="btn" onclick="recheckWebAppSub()">✅ Obunani tekshirish</button>
     </div>
 </div>
 
@@ -833,6 +875,11 @@ async function initApp() {
         userReferrals = data.referrals;
         userTransfers = data.transfers;
         appConfig = data.config;
+        if (data.subRequired && data.missingChannels && data.missingChannels.length) {
+            openSubModal(data.missingChannels);
+        } else {
+            closeModal('subModal');
+        }
         renderStagesGrid();
         syncUI();
         if (!localStorage.getItem('iq_pay_onboarded_v1')) openOnboarding(0);
@@ -1174,6 +1221,53 @@ async function saveQuestion() { await api('/api/admin/question', { password: act
 async function deleteQuestion(id) { await api('/api/admin/question/delete', { password: activeAdminPass, id }); await refreshAdmin(); }
 async function saveAdminSettings() { await api('/api/admin/settings', { password: activeAdminPass, ownTransferFee: document.getElementById('admOwnFee').value, p2pTransferFee: document.getElementById('admP2pFee').value, adminTelegramId: document.getElementById('admTgIdInput').value, subRequired: document.getElementById('admSubReqToggle').checked, proofChannel: document.getElementById('admProofCh').value, minReferrals: document.getElementById('admMinRefs').value, referralBonus: document.getElementById('admRefBonus').value, minWithdraw: document.getElementById('admMinWithdraw').value, botUsername: document.getElementById('admBotUser').value, newPassword: document.getElementById('admNewPass').value }); await refreshAdmin(); showToast('✅ Saqlandi!'); }
 function switchAdminTab(t, b) { document.querySelectorAll('.admin-tab').forEach(x => x.classList.remove('active')); b.classList.add('active'); ['stats', 'fintech', 'users', 'questions', 'withdraws', 'settings'].forEach(id => document.getElementById('admin-sec-' + id).classList.add('hidden')); document.getElementById('admin-sec-' + t).classList.remove('hidden'); if (t === 'stats' && lastAdminData) renderAdminCharts(lastAdminData); }
+
+function openSubModal(channels) {
+    const box = document.getElementById('subChannelsContainer');
+    box.innerHTML = channels.map((ch, i) => {
+        const link = ch.url || (ch.invite_link || ('https://t.me/' + String(ch.channel_username || '').replace(/^@/, '')));
+        return `<a href="${link}" target="_blank" class="btn btn-sm btn-outline" style="text-decoration:none; display:block;">➕ ${ch.title || (i + 1) + '-kanal'}</a>`;
+    }).join('');
+    document.getElementById('subModal').classList.add('open');
+}
+async function recheckWebAppSub() {
+    await initApp();
+    if (!document.getElementById('subModal').classList.contains('open')) {
+        showToast('✅ Obuna tasdiqlandi!');
+    } else {
+        showToast('❌ Hali barcha kanallarga obuna bo‘lmadingiz!');
+    }
+}
+function setOtvizMin(m) { document.getElementById('admFakeOtvizMin').value = m; }
+function renderAdminChannels(list) {
+    const el = document.getElementById('admChannelsList');
+    if (!el) return;
+    el.innerHTML = (list || []).map(c => `<div class="list-item" style="display:flex; justify-content:space-between; align-items:center;"><span><b>${c.title || 'Kanal'}</b> (${c.channel_username})</span><button class="btn btn-sm btn-danger" onclick="deleteMandatoryChannel(${c.id})">🗑</button></div>`).join('') || '<div style="font-size:12px; color:var(--hint);">Hozircha kanal qo‘shilmagan</div>`;
+}
+async function addMandatoryChannel() {
+    const title = document.getElementById('admChTitle').value.trim();
+    const channel_username = document.getElementById('admChUser').value.trim();
+    const invite_link = document.getElementById('admChLink').value.trim();
+    if (!channel_username) return showToast('Kanal @username yoki ID kiriting!');
+    const r = await api('/api/admin/channels/add', { password: activeAdminPass, title, channel_username, invite_link });
+    document.getElementById('admChTitle').value = '';
+    document.getElementById('admChUser').value = '';
+    document.getElementById('admChLink').value = '';
+    renderAdminChannels(r.channels);
+    showToast('✅ Kanal qo‘shildi!');
+}
+async function deleteMandatoryChannel(id) {
+    const r = await api('/api/admin/channels/delete', { password: activeAdminPass, id });
+    renderAdminChannels(r.channels);
+    showToast('🗑 Kanal o‘chirildi');
+}
+async function sendTestOtviz() {
+    try {
+        await api('/api/admin/otviz/test', { password: activeAdminPass });
+        showToast('✅ Otviz kanaliga yuborildi!');
+    } catch (e) { showToast('❌ ' + e.message); }
+}
+
 function exitAdmin() { activeAdminPass = ''; initApp(); switchView('settings'); }
 
 initApp();
