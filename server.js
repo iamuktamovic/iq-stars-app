@@ -10,20 +10,129 @@ const app = express();
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
+// Health-check endpoint (Render va UptimeRobot uchun)
+app.get('/health', (req, res) => res.status(200).send('OK'));
+
 const pool = mysql.createPool({
     host: process.env.DB_HOST,
+    port: Number(process.env.DB_PORT || 3306),
     user: process.env.DB_USER,
     password: process.env.DB_PASS,
     database: process.env.DB_NAME,
+    ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : undefined,
     waitForConnections: true,
-    connectionLimit: 15
+    connectionLimit: 10,
+    connectTimeout: 20000
 });
 
 const bot = new Telegraf(process.env.BOT_TOKEN);
 
 async function initDB() {
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS users (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            telegram_id BIGINT UNIQUE NOT NULL,
+            full_name VARCHAR(255) DEFAULT '',
+            username VARCHAR(100) DEFAULT '',
+            photo_url TEXT,
+            stars INT DEFAULT 0,
+            best_iq INT DEFAULT 0,
+            tests_count INT DEFAULT 0,
+            referrals_count INT DEFAULT 0,
+            referred_by BIGINT NULL,
+            is_banned TINYINT(1) DEFAULT 0,
+            ban_until DATETIME NULL,
+            last_seen DATETIME DEFAULT CURRENT_TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS cards (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            telegram_id BIGINT NOT NULL,
+            card_number VARCHAR(25) UNIQUE NOT NULL,
+            card_name VARCHAR(60) DEFAULT 'IQ Pay Card',
+            card_theme VARCHAR(30) DEFAULT 'ocean',
+            balance INT DEFAULT 0,
+            is_admin_card TINYINT(1) DEFAULT 0,
+            is_primary TINYINT(1) DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS transfers (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            sender_id BIGINT NOT NULL,
+            sender_card VARCHAR(25) NOT NULL,
+            receiver_id BIGINT NOT NULL,
+            receiver_card VARCHAR(25) NOT NULL,
+            receiver_name VARCHAR(255) DEFAULT '',
+            amount INT NOT NULL,
+            fee_amount INT DEFAULT 0,
+            transfer_type VARCHAR(20) DEFAULT 'p2p',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS questions (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            difficulty VARCHAR(20) NOT NULL,
+            stage INT DEFAULT 1,
+            question_text TEXT NOT NULL,
+            options_json JSON NOT NULL,
+            correct_index INT NOT NULL,
+            stars_reward INT DEFAULT 10
+        )
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS withdrawals (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            telegram_id BIGINT NOT NULL,
+            full_name VARCHAR(255) DEFAULT '',
+            target_username VARCHAR(100) NOT NULL,
+            amount INT NOT NULL,
+            status VARCHAR(20) DEFAULT 'pending',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS settings (
+            setting_key VARCHAR(100) PRIMARY KEY,
+            setting_value TEXT
+        )
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS mandatory_channels (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            channel_username VARCHAR(150) NOT NULL,
+            channel_title VARCHAR(255) DEFAULT ''
+        )
+    `);
+
+    const defaultSettings = [
+        ['admin_pass', process.env.ADMIN_PASS || 'admin123'],
+        ['min_withdraw', '50'],
+        ['min_referrals', '5'],
+        ['referral_bonus', '15'],
+        ['own_transfer_fee', '0'],
+        ['p2p_transfer_fee', '5'],
+        ['sub_required', '0'],
+        ['bot_username', ''],
+        ['proof_channel', ''],
+        ['admin_telegram_id', '']
+    ];
+    for (const [k, v] of defaultSettings) {
+        await pool.query('INSERT IGNORE INTO settings (setting_key, setting_value) VALUES (?, ?)', [k, v]);
+    }
+
     const [[row]] = await pool.query('SELECT COUNT(*) AS cnt FROM questions');
-    if (row.cnt === 0) {
+    if (row.cnt === 0 && Array.isArray(SEED_QUESTIONS)) {
         for (const [diff, stage, q, opts, ans, stars] of SEED_QUESTIONS) {
             await pool.query(
                 'INSERT INTO questions (difficulty, stage, question_text, options_json, correct_index, stars_reward) VALUES (?, ?, ?, ?, ?, ?)',
@@ -40,7 +149,6 @@ async function getSettingsMap() {
     return map;
 }
 
-// IQ Pay shaxsiy karta raqami generatsiyasi (7777 XXXX XXXX XXXX)
 async function generateUniqueCardNumber() {
     while (true) {
         const p1 = Math.floor(1000 + Math.random() * 9000);
@@ -199,7 +307,6 @@ app.post('/api/ping', async (req, res) => {
     res.json({ ok: true });
 });
 
-// Savol-javob: Karta yo'q bo'lsa users.stars ga, karta ochilgach Asosiy Kartaga tushadi
 app.post('/api/earn-star', async (req, res) => {
     const conn = await pool.getConnection();
     try {
@@ -247,7 +354,6 @@ app.post('/api/finish-test', async (req, res) => {
 });
 
 // ==================== IQ PAY KARTA & TRANZAKSIYA API ====================
-
 app.post('/api/cards/create', async (req, res) => {
     const conn = await pool.getConnection();
     try {
@@ -307,7 +413,6 @@ app.post('/api/cards/set-primary', async (req, res) => {
     }
 });
 
-// IQ Pay jonli qabul qiluvchi qidirish
 app.post('/api/cards/lookup', async (req, res) => {
     try {
         const { query, sender_id } = req.body;
@@ -356,7 +461,6 @@ app.post('/api/cards/lookup', async (req, res) => {
     }
 });
 
-// IQ Pay kartadan kartaga o'tkazma + Admin komissiyasi
 app.post('/api/cards/transfer', async (req, res) => {
     const conn = await pool.getConnection();
     try {
@@ -426,7 +530,6 @@ app.post('/api/cards/transfer', async (req, res) => {
     }
 });
 
-// Stars yechish so'rovi — Asosiy Kartadan yechiladi
 app.post('/api/withdraw', async (req, res) => {
     const conn = await pool.getConnection();
     try {
@@ -621,7 +724,8 @@ app.post('/api/admin/settings', async (req, res) => {
 
 // ==================== TELEGRAM BOT ====================
 function getMainMenuKeyboard() {
-    const webUrl = `${process.env.WEBAPP_URL || 'https://example.com'}?v=27`;
+    const baseUrl = process.env.WEBAPP_URL || process.env.RENDER_EXTERNAL_URL || 'https://iq-stars-app.onrender.com';
+    const webUrl = `${baseUrl.replace(/\/$/, '')}?v=1`;
     return Markup.keyboard([
         [Markup.button.webApp('🧠 IQ Test & IQ Pay (Web App)', webUrl)],
         ['👤 Shaxsiy Kabinet', '👥 Referal Tizimi'],
@@ -684,9 +788,14 @@ bot.hears('🏆 Top 10 Reyting', async (ctx) => {
     await ctx.replyWithHTML(msg);
 });
 
-initDB().then(() => {
-    app.listen(process.env.PORT || 3000, () => {
-        console.log(`🚀 IQ Stars & IQ Pay Server http://localhost:${process.env.PORT || 3000} da ishga tushdi`);
-    });
-    bot.launch().catch(err => console.error('Bot xatosi:', err.message));
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, '0.0.0.0', async () => {
+    console.log(`🚀 Server ${PORT}-portda ishga tushdi`);
+    try {
+        await initDB();
+        console.log('✅ MySQL bazasi ulandi va jadvallar tayyor!');
+        bot.launch().then(() => console.log('🤖 Telegram bot ishga tushdi')).catch(e => console.error('Bot xatosi:', e.message));
+    } catch (err) {
+        console.error('❌ MySQL ulanish xatosi:', err.message);
+    }
 });
