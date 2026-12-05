@@ -821,7 +821,7 @@ async function initApp() {
     try {
         const data = await api('/api/auth', {
             initData: tg ? tg.initData : '',
-            fallbackUser: { id: 999000111, first_name: 'Sanat', last_name: 'Qozoqov', username: 'sanat_dev' }
+            fallbackUser: (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) ? tg.initDataUnsafe.user : null
         });
         currentUser = data.user;
         userCards = data.cards || [];
@@ -1178,3 +1178,4 @@ initApp();
 </script>
 </body>
 </html>
+    
