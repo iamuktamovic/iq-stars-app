@@ -112,8 +112,12 @@ async function initDB() {
             id INT AUTO_INCREMENT PRIMARY KEY,
             title VARCHAR(150) DEFAULT 'Kanal',
             channel_username VARCHAR(150) NOT NULL,
-            invite_link VARCHAR(255) DEFAULT ''
+            invite_link VARCHAR(255) DEFAULT '',
+            is_active TINYINT(1) DEFAULT 1
         )`);
+        await pool.query("ALTER TABLE mandatory_channels ADD COLUMN title VARCHAR(150) DEFAULT 'Kanal'").catch(() => {});
+        await pool.query("ALTER TABLE mandatory_channels ADD COLUMN invite_link VARCHAR(255) DEFAULT ''").catch(() => {});
+        await pool.query("ALTER TABLE mandatory_channels ADD COLUMN is_active TINYINT(1) DEFAULT 1").catch(() => {});
         await pool.query("ALTER TABLE mandatory_channels ADD COLUMN title VARCHAR(150) DEFAULT 'Kanal'").catch(() => {});
         await pool.query("ALTER TABLE mandatory_channels ADD COLUMN invite_link VARCHAR(255) DEFAULT ''").catch(() => {});
 
@@ -178,9 +182,9 @@ function verifyTelegramWebAppData(initData) {
 
 async function checkMandatorySubscription(userId) {
     const cfg = await getSettingsMap();
-    const [channels] = await pool.query('SELECT * FROM mandatory_channels ORDER BY id ASC');
-    if (!channels.length) return { ok: true, missing: [] };
     if (cfg.sub_required === '0') return { ok: true, missing: [] };
+    const [channels] = await pool.query('SELECT * FROM mandatory_channels WHERE is_active = 1 ORDER BY id ASC');
+    if (!channels.length) return { ok: true, missing: [] };
     const missing = [];
     for (const ch of channels) {
         const raw = String(ch.channel_username || '').trim();
@@ -195,7 +199,6 @@ async function checkMandatorySubscription(userId) {
                 missing.push({ ...ch, url });
             }
         } catch (e) {
-            console.error(`getChatMember xatosi (${chatId}):`, e.message);
             missing.push({ ...ch, url });
         }
     }
@@ -749,7 +752,94 @@ app.get('/api/admin/channels', async (req, res) => {
     res.json({ channels: rows });
 });
 
+
 app.post('/api/admin/channels/add', async (req, res) => {
+    try {
+        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        const title = String(req.body.title || 'Kanal').trim() || 'Kanal';
+        const channel_username = String(req.body.channel_username || '').trim();
+        const invite_link = String(req.body.invite_link || '').trim();
+        if (!channel_username) return res.status(400).json({ error: 'Kanal @username yoki ID kiriting' });
+        await pool.query(
+            'INSERT INTO mandatory_channels (title, channel_username, invite_link, is_active) VALUES (?, ?, ?, 1)',
+            [title, channel_username, invite_link]
+        );
+        await pool.query("INSERT INTO settings (setting_key, setting_value) VALUES ('sub_required', '1') ON DUPLICATE KEY UPDATE setting_value = '1'");
+        const [channels] = await pool.query('SELECT * FROM mandatory_channels ORDER BY id ASC');
+        res.json({ ok: true, channels });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/admin/channels/edit', async (req, res) => {
+    try {
+        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        const { id, title, channel_username, invite_link } = req.body;
+        await pool.query(
+            'UPDATE mandatory_channels SET title = ?, channel_username = ?, invite_link = ? WHERE id = ?',
+            [String(title || 'Kanal').trim(), String(channel_username || '').trim(), String(invite_link || '').trim(), id]
+        );
+        const [channels] = await pool.query('SELECT * FROM mandatory_channels ORDER BY id ASC');
+        res.json({ ok: true, channels });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/admin/channels/toggle', async (req, res) => {
+    try {
+        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        await pool.query('UPDATE mandatory_channels SET is_active = IF(is_active = 1, 0, 1) WHERE id = ?', [req.body.id]);
+        const [channels] = await pool.query('SELECT * FROM mandatory_channels ORDER BY id ASC');
+        res.json({ ok: true, channels });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/admin/channels/delete', async (req, res) => {
+    try {
+        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        await pool.query('DELETE FROM mandatory_channels WHERE id = ?', [req.body.id]);
+        const [channels] = await pool.query('SELECT * FROM mandatory_channels ORDER BY id ASC');
+        res.json({ ok: true, channels });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/admin/otviz/save', async (req, res) => {
+    try {
+        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        const proofChannel = String(req.body.proofChannel || '').trim();
+        const enabled = req.body.fakeOtvizEnabled ? '1' : '0';
+        const intervalMin = Math.min(360, Math.max(1, parseInt(req.body.fakeOtvizInterval, 10) || 15));
+        const pairs = [
+            ['proof_channel', proofChannel],
+            ['fake_otviz_enabled', enabled],
+            ['fake_otviz_interval', String(intervalMin)],
+            ['last_fake_otviz_at', '0']
+        ];
+        for (const [k, v] of pairs) {
+            await pool.query('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)', [k, v]);
+        }
+        let testErr = null;
+        if (enabled === '1' && proofChannel) {
+            const firstSend = await sendOtvizPost({ isFake: true });
+            if (firstSend.ok) {
+                await pool.query("INSERT INTO settings (setting_key, setting_value) VALUES ('last_fake_otviz_at', ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)", [String(Date.now())]);
+            } else {
+                testErr = firstSend.error;
+            }
+        }
+        res.json({ ok: true, warning: testErr });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/admin/channels/add_legacy', async (req, res) => {
     try {
         if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
         const title = String(req.body.title || 'Kanal').trim() || 'Kanal';
@@ -866,7 +956,7 @@ setInterval(async () => {
     } finally {
         isOtvizRunning = false;
     }
-}, 10 * 1000);
+}, 5 * 1000);
 
 // ==================== TELEGRAM BOT (100% INLINE KEYBOARD + MAJBURIY OBUNA) ====================
 const EMOJI_IDS = {
