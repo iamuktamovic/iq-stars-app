@@ -736,6 +736,7 @@ app.post('/api/admin/settings', async (req, res) => {
     ];
     if (newPassword && newPassword.trim()) pairs.push(['admin_pass', newPassword.trim()]);
     if (fakeOtvizEnabled) pairs.push(['last_fake_otviz_at', '0']);
+    if (fakeOtvizEnabled) pairs.push(['last_fake_otviz_at', '0']);
     for (const [k, v] of pairs) {
         await pool.query('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)', [k, v]);
     }
