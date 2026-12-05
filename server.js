@@ -722,75 +722,167 @@ app.post('/api/admin/settings', async (req, res) => {
     res.json({ ok: true });
 });
 
-// ==================== TELEGRAM BOT ====================
-function getMainMenuKeyboard() {
-    const baseUrl = process.env.WEBAPP_URL || process.env.RENDER_EXTERNAL_URL || 'https://iq-stars-app.onrender.com';
-    const webUrl = `${baseUrl.replace(/\/$/, '')}?v=1`;
-    return Markup.keyboard([
-        [Markup.button.webApp('🧠 IQ Test & IQ Pay (Web App)', webUrl)],
-        ['👤 Shaxsiy Kabinet', '👥 Referal Tizimi'],
-        ['💳 Mening IQ Pay Kartalarim', '🏆 Top 10 Reyting']
-    ]).resize();
+// ==================== TELEGRAM BOT (100% INLINE KEYBOARD) ====================
+const EMOJI_IDS = {
+    APP: "5368324170671202286",
+    PROFILE: "5373012449597335010",
+    CARDS: "5372981976804366741",
+    REF: "5372926953978341366",
+    TOP: "5409008750893734809",
+    WITHDRAW: "5472164874886846699",
+    RULES: "5334882760735598374",
+    HOME: "5465226866321268133"
+};
+
+function makeBtn(text, dataOrUrl, opts = {}) {
+    const btn = { text };
+    if (opts.webApp) btn.web_app = { url: dataOrUrl };
+    else if (opts.url) btn.url = dataOrUrl;
+    else btn.callback_data = dataOrUrl;
+
+    if (opts.emojiId && /^\d+$/.test(opts.emojiId)) {
+        btn.icon_custom_emoji_id = opts.emojiId;
+    }
+    if (opts.style) {
+        btn.style = opts.style;
+    }
+    return btn;
+}
+
+function getWebAppUrl() {
+    const base = process.env.WEBAPP_URL || process.env.RENDER_EXTERNAL_URL || "https://iq-stars-app.onrender.com";
+    return `${base.replace(/\/$/, "")}?v=32`;
+}
+
+function getInlineMainMenu() {
+    const webUrl = getWebAppUrl();
+    return {
+        reply_markup: {
+            inline_keyboard: [
+                [makeBtn("IQ Test & IQ Pay", webUrl, { webApp: true, emojiId: EMOJI_IDS.APP, style: "primary" })],
+                [
+                    makeBtn("Kabinet", "menu_profile", { emojiId: EMOJI_IDS.PROFILE }),
+                    makeBtn("Kartalar", "menu_cards", { emojiId: EMOJI_IDS.CARDS }),
+                    makeBtn("Referal", "menu_ref", { emojiId: EMOJI_IDS.REF })
+                ],
+                [
+                    makeBtn("Top 10", "menu_top", { emojiId: EMOJI_IDS.TOP }),
+                    makeBtn("Yechish", "menu_withdraw", { emojiId: EMOJI_IDS.WITHDRAW, style: "success" }),
+                    makeBtn("Qoidalar", "menu_rules", { emojiId: EMOJI_IDS.RULES })
+                ]
+            ]
+        }
+    };
+}
+
+function getBackToMenuKeyboard() {
+    const webUrl = getWebAppUrl();
+    return {
+        reply_markup: {
+            inline_keyboard: [
+                [makeBtn("Ilovani ochish", webUrl, { webApp: true, emojiId: EMOJI_IDS.APP, style: "primary" })],
+                [makeBtn("Asosiy menyu", "menu_home", { emojiId: EMOJI_IDS.HOME })]
+            ]
+        }
+    };
 }
 
 bot.start(async (ctx) => {
     const u = ctx.from;
-    const payload = ctx.startPayload || '';
-    const fullName = [u.first_name, u.last_name].filter(Boolean).join(' ');
-    const username = u.username ? `@${u.username}` : '';
+    const payload = ctx.startPayload || "";
+    const fullName = [u.first_name, u.last_name].filter(Boolean).join(" ") || "Foydalanuvchi";
+    const username = u.username ? `@${u.username}` : "";
     const cfg = await getSettingsMap();
-    const refBonus = parseInt(cfg.referral_bonus || '15', 10);
+    const refBonus = parseInt(cfg.referral_bonus || "15", 10);
 
-    const [[existing]] = await pool.query('SELECT telegram_id FROM users WHERE telegram_id = ?', [u.id]);
+    const [[existing]] = await pool.query("SELECT telegram_id FROM users WHERE telegram_id = ?", [u.id]);
     if (!existing) {
-        const refId = parseInt(payload.replace(/\D/g, ''), 10);
+        const refId = parseInt(payload.replace(/\D/g, ""), 10);
         let validRef = null;
         if (refId && refId !== u.id) {
-            const [[refUser]] = await pool.query('SELECT telegram_id FROM users WHERE telegram_id = ?', [refId]);
+            const [[refUser]] = await pool.query("SELECT telegram_id FROM users WHERE telegram_id = ?", [refId]);
             if (refUser) {
                 validRef = refUser.telegram_id;
-                await pool.query('UPDATE users SET referrals_count = referrals_count + 1, stars = stars + ? WHERE telegram_id = ?', [refBonus, validRef]);
+                await pool.query("UPDATE users SET referrals_count = referrals_count + 1, stars = stars + ? WHERE telegram_id = ?", [refBonus, validRef]);
             }
         }
-        await pool.query('INSERT INTO users (telegram_id, full_name, username, referred_by, last_seen) VALUES (?, ?, ?, ?, NOW())', [u.id, fullName, username, validRef]);
+        await pool.query("INSERT INTO users (telegram_id, full_name, username, referred_by, last_seen) VALUES (?, ?, ?, ?, NOW())", [u.id, fullName, username, validRef]);
     }
-    const baseUrl = (process.env.WEBAPP_URL || process.env.RENDER_EXTERNAL_URL || "https://iq-stars-app.onrender.com").replace(/\/$/, "");
-    await ctx.replyWithHTML(
-        `👋 <b>Assalomu alaykum, ${u.first_name}!</b>\n\n🧠 <b>IQ Stars</b> va <b>IQ Pay</b> tizimiga xush kelibsiz!\n\n👇 Ilovani ochish uchun quyidagi tugmani bosing:`,
-        Markup.inlineKeyboard([[Markup.button.webApp("🚀 IQ Test & IQ Pay ni ochish", baseUrl)]])
-    );
-    await ctx.reply("Asosiy menyu:", getMainMenuKeyboard());
+
+    // Pastki oddiy tugmalarni (ReplyKeyboard) butunlay o‘chirib tashlaymiz
+    const rmMsg = await ctx.reply(".", { reply_markup: { remove_keyboard: true } }).catch(() => null);
+    if (rmMsg) await ctx.deleteMessage(rmMsg.message_id).catch(() => {});
+
+    const text = `<b>Assalomu alaykum, ${u.first_name}!</b>\n\n<b>IQ Stars</b> va <b>IQ Pay</b> rasmiy platformasiga xush kelibsiz!\n\n<i>Mantiqiy savollarga javob bering, Stars yig‘ing va IQ Pay kartangiz orqali boshqaring.</i>\n\nKerakli bo‘limni tanlang:`;
+    await ctx.replyWithHTML(text, getInlineMainMenu());
 });
 
-bot.hears('💳 Mening IQ Pay Kartalarim', async (ctx) => {
-    const [cards] = await pool.query('SELECT * FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC', [ctx.from.id]);
+bot.action("menu_home", async (ctx) => {
+    await ctx.answerCbQuery().catch(() => {});
+    const text = `<b>Asosiy menyu</b>\n\n<b>IQ Stars & IQ Pay</b> bo‘limlaridan birini tanlang:`;
+    await ctx.editMessageText(text, { parse_mode: "HTML", ...getInlineMainMenu() }).catch(() => {});
+});
+
+bot.action("menu_profile", async (ctx) => {
+    await ctx.answerCbQuery().catch(() => {});
+    const [[u]] = await pool.query("SELECT * FROM users WHERE telegram_id = ?", [ctx.from.id]);
+    if (!u) return ctx.answerCbQuery("Avval /start bosing", { show_alert: true });
+    const [cards] = await pool.query("SELECT COALESCE(SUM(balance), 0) AS card_sum, COUNT(*) AS cnt FROM cards WHERE telegram_id = ?", [ctx.from.id]);
+    const text = `<b>Shaxsiy Kabinet</b>\n\n<b>ID:</b> <code>${u.telegram_id}</code>\n<b>Hisobdagi Stars:</b> <b>${u.stars} ⭐</b>\n<b>Kartalardagi jami:</b> <b>${cards[0].card_sum} ⭐</b> (${cards[0].cnt} ta karta)\n<b>Rekord IQ:</b> <b>${u.best_iq}</b>\n<b>Referallar:</b> <b>${u.referrals_count} ta</b>`;
+    await ctx.editMessageText(text, { parse_mode: "HTML", ...getBackToMenuKeyboard() }).catch(() => {});
+});
+
+bot.action("menu_cards", async (ctx) => {
+    await ctx.answerCbQuery().catch(() => {});
+    const [cards] = await pool.query("SELECT * FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC", [ctx.from.id]);
+    let text = "<b>Sizning IQ Pay Kartalaringiz</b>\n\n";
     if (!cards.length) {
-        return ctx.replyWithHTML('💳 Sizda hali ochilgan <b>IQ Pay</b> karta yo‘q.\n\nWeb App ichidagi <b>IQ Pay</b> bo‘limiga kirib bepul karta oching!');
+        text += "Sizda hali ochilgan <b>IQ Pay</b> karta yo‘q.\n\nIlovani ochib, <b>IQ Pay</b> bo‘limida bepul karta yarating!";
+    } else {
+        cards.forEach((c, i) => {
+            text += `${i + 1}. <b>${c.card_name}</b> ${c.is_primary ? "(Asosiy)" : ""}\n<code>${c.card_number}</code> — <b>${c.balance} ⭐</b>\n\n`;
+        });
     }
-    let msg = '💳 <b>Sizning IQ Pay Kartalaringiz:</b>\n\n';
-    cards.forEach((c, i) => {
-        msg += `${i + 1}. <b>${c.card_name}</b> ${c.is_primary ? '⭐ (Asosiy)' : ''}\n🔢 <code>${c.card_number}</code>\n💰 Balans: <b>${c.balance} ⭐</b>\n\n`;
-    });
-    await ctx.replyWithHTML(msg);
+    await ctx.editMessageText(text, { parse_mode: "HTML", ...getBackToMenuKeyboard() }).catch(() => {});
 });
 
-bot.hears('👤 Shaxsiy Kabinet', async (ctx) => {
-    const [[u]] = await pool.query('SELECT * FROM users WHERE telegram_id = ?', [ctx.from.id]);
-    if (!u) return ctx.reply('/start bosing');
-    await ctx.replyWithHTML(`👤 <b>Kabinet</b>\n🆔 ID: <code>${u.telegram_id}</code>\n⭐ Hisobdagi Stars: <b>${u.stars} ⭐</b>\n🧠 Rekord IQ: ${u.best_iq}\n👥 Referallar: ${u.referrals_count}`);
-});
-
-bot.hears('👥 Referal Tizimi', async (ctx) => {
+bot.action("menu_ref", async (ctx) => {
+    await ctx.answerCbQuery().catch(() => {});
     const cfg = await getSettingsMap();
     const botUser = cfg.bot_username || ctx.botInfo.username;
-    await ctx.replyWithHTML(`👥 <b>Referal Havolangiz:</b>\n<code>https://t.me/${botUser}?start=ref_${ctx.from.id}</code>`);
+    const bonus = cfg.referral_bonus || "15";
+    const text = `<b>Referal Tizimi</b>\n\nHar bir taklif qilingan do‘stingiz uchun <b>+${bonus} ⭐</b> mukofot olasiz!\n\n<b>Shaxsiy havolangiz:</b>\n<code>https://t.me/${botUser}?start=ref_${ctx.from.id}</code>`;
+    await ctx.editMessageText(text, { parse_mode: "HTML", ...getBackToMenuKeyboard() }).catch(() => {});
 });
 
-bot.hears('🏆 Top 10 Reyting', async (ctx) => {
-    const [rows] = await pool.query('SELECT full_name, best_iq, stars FROM users ORDER BY best_iq DESC, stars DESC LIMIT 10');
-    let msg = '🏆 <b>Top 10 IQ Egalari:</b>\n\n';
-    rows.forEach((r, i) => { msg += `${i + 1}. <b>${r.full_name}</b> — ${r.best_iq} IQ\n`; });
-    await ctx.replyWithHTML(msg);
+bot.action("menu_top", async (ctx) => {
+    await ctx.answerCbQuery().catch(() => {});
+    const [rows] = await pool.query("SELECT full_name, best_iq FROM users ORDER BY best_iq DESC, stars DESC LIMIT 10");
+    let text = "<b>Top 10 IQ Egalari</b>\n\n";
+    if (!rows.length) text += "Hozircha reyting bo‘sh.";
+    rows.forEach((r, i) => {
+        text += `${i + 1}. <b>${r.full_name}</b> — <b>${r.best_iq} IQ</b>\n`;
+    });
+    await ctx.editMessageText(text, { parse_mode: "HTML", ...getBackToMenuKeyboard() }).catch(() => {});
+});
+
+bot.action("menu_withdraw", async (ctx) => {
+    await ctx.answerCbQuery().catch(() => {});
+    const cfg = await getSettingsMap();
+    const text = `<b>Stars Yechib Olish</b>\n\n<b>Minimal yechish:</b> ${cfg.min_withdraw || 50} ⭐\n<b>Minimal referal:</b> ${cfg.min_referrals || 5} ta\n\nYechish uchun ilovani ochib <b>Profil</b> bo‘limidan so‘rov yuboring:`;
+    await ctx.editMessageText(text, { parse_mode: "HTML", ...getBackToMenuKeyboard() }).catch(() => {});
+});
+
+bot.action("menu_rules", async (ctx) => {
+    await ctx.answerCbQuery().catch(() => {});
+    const text = `<b>Loyiha Qoidalari</b>\n\n1. IQ testlardan o‘ting va har bir to‘g‘ri javob uchun <b>Stars</b> ishlang.\n2. <b>IQ Pay</b> karta ochib, do‘stlaringizga Stars o‘tkazing.\n3. Yig‘ilgan Starslarni Telegram hisobingizga yechib oling.`;
+    await ctx.editMessageText(text, { parse_mode: "HTML", ...getBackToMenuKeyboard() }).catch(() => {});
+});
+
+// Oddiy matn yuborilsa ham faqat Inline menyuni qaytaramiz
+bot.on("text", async (ctx) => {
+    if (ctx.message.text.startsWith("/")) return;
+    await ctx.replyWithHTML("Kerakli bo‘limni quyidagi tugmalar orqali tanlang:", getInlineMainMenu());
 });
 
 const PORT = process.env.PORT || 3000;
