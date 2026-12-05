@@ -754,7 +754,12 @@ bot.start(async (ctx) => {
         }
         await pool.query('INSERT INTO users (telegram_id, full_name, username, referred_by, last_seen) VALUES (?, ?, ?, ?, NOW())', [u.id, fullName, username, validRef]);
     }
-    await ctx.replyWithHTML(`👋 <b>Assalomu alaykum, ${u.first_name}!</b>\n\n🧠 <b>IQ Stars</b> va <b>IQ Pay</b> tizimiga xush kelibsiz!`, getMainMenuKeyboard());
+    const baseUrl = (process.env.WEBAPP_URL || process.env.RENDER_EXTERNAL_URL || "https://iq-stars-app.onrender.com").replace(/\/$/, "");
+    await ctx.replyWithHTML(
+        `👋 <b>Assalomu alaykum, ${u.first_name}!</b>\n\n🧠 <b>IQ Stars</b> va <b>IQ Pay</b> tizimiga xush kelibsiz!\n\n👇 Ilovani ochish uchun quyidagi tugmani bosing:`,
+        Markup.inlineKeyboard([[Markup.button.webApp("🚀 IQ Test & IQ Pay ni ochish", baseUrl)]])
+    );
+    await ctx.reply("Asosiy menyu:", getMainMenuKeyboard());
 });
 
 bot.hears('💳 Mening IQ Pay Kartalarim', async (ctx) => {
