@@ -108,12 +108,14 @@ async function initDB() {
     `);
 
     await pool.query(`
-        CREATE TABLE IF NOT EXISTS mandatory_channels (
+        await pool.query(`CREATE TABLE IF NOT EXISTS mandatory_channels (
             id INT AUTO_INCREMENT PRIMARY KEY,
+            title VARCHAR(150) DEFAULT 'Kanal',
             channel_username VARCHAR(150) NOT NULL,
-            channel_title VARCHAR(255) DEFAULT ''
-        )
-    `);
+            invite_link VARCHAR(255) DEFAULT ''
+        )`);
+        await pool.query("ALTER TABLE mandatory_channels ADD COLUMN title VARCHAR(150) DEFAULT 'Kanal'").catch(() => {});
+        await pool.query("ALTER TABLE mandatory_channels ADD COLUMN invite_link VARCHAR(255) DEFAULT ''").catch(() => {});
 
     const defaultSettings = [
         ['admin_pass', process.env.ADMIN_PASS || 'admin123'],
@@ -176,20 +178,24 @@ function verifyTelegramWebAppData(initData) {
 
 async function checkMandatorySubscription(userId) {
     const cfg = await getSettingsMap();
-    if (cfg.sub_required !== '1') return { ok: true, missing: [] };
     const [channels] = await pool.query('SELECT * FROM mandatory_channels ORDER BY id ASC');
     if (!channels.length) return { ok: true, missing: [] };
+    if (cfg.sub_required === '0') return { ok: true, missing: [] };
     const missing = [];
     for (const ch of channels) {
         const raw = String(ch.channel_username || '').trim();
+        if (!raw) continue;
         const chatId = /^-?\d+$/.test(raw) ? raw : (raw.startsWith('@') ? raw : '@' + raw);
-        const url = ch.invite_link && ch.invite_link.trim()
+        const url = (ch.invite_link && ch.invite_link.trim())
             ? ch.invite_link.trim()
-            : (raw.startsWith('@') ? `https://t.me/${raw.slice(1)}` : `https://t.me/${raw}`);
+            : (raw.startsWith('@') ? `https://t.me/${raw.slice(1)}` : (/^-?\d+$/.test(raw) ? 'https://t.me/' : `https://t.me/${raw}`));
         try {
-            const member = await bot.telegram.getChatMember(chatId, userId);
-            if (['left', 'kicked'].includes(member.status)) missing.push({ ...ch, url });
+            const member = await bot.telegram.getChatMember(chatId, Number(userId));
+            if (['left', 'kicked'].includes(member.status)) {
+                missing.push({ ...ch, url });
+            }
         } catch (e) {
+            console.error(`getChatMember xatosi (${chatId}):`, e.message);
             missing.push({ ...ch, url });
         }
     }
@@ -729,6 +735,7 @@ app.post('/api/admin/settings', async (req, res) => {
         ['fake_otviz_interval', String(intervalMin)]
     ];
     if (newPassword && newPassword.trim()) pairs.push(['admin_pass', newPassword.trim()]);
+    if (fakeOtvizEnabled) pairs.push(['last_fake_otviz_at', '0']);
     for (const [k, v] of pairs) {
         await pool.query('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)', [k, v]);
     }
@@ -742,17 +749,23 @@ app.get('/api/admin/channels', async (req, res) => {
 });
 
 app.post('/api/admin/channels/add', async (req, res) => {
-    if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
-    const title = String(req.body.title || 'Kanal').trim();
-    const channel_username = String(req.body.channel_username || '').trim();
-    const invite_link = String(req.body.invite_link || '').trim();
-    if (!channel_username) return res.status(400).json({ error: 'Kanal @username yoki ID kiriting' });
-    await pool.query(
-        'INSERT INTO mandatory_channels (title, channel_username, invite_link) VALUES (?, ?, ?)',
-        [title, channel_username, invite_link]
-    );
-    const [channels] = await pool.query('SELECT * FROM mandatory_channels ORDER BY id ASC');
-    res.json({ ok: true, channels });
+    try {
+        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        const title = String(req.body.title || 'Kanal').trim() || 'Kanal';
+        const channel_username = String(req.body.channel_username || '').trim();
+        const invite_link = String(req.body.invite_link || '').trim();
+        if (!channel_username) return res.status(400).json({ error: 'Kanal @username yoki ID kiriting' });
+        await pool.query(
+            'INSERT INTO mandatory_channels (title, channel_username, invite_link) VALUES (?, ?, ?)',
+            [title, channel_username, invite_link]
+        );
+        await pool.query("INSERT INTO settings (setting_key, setting_value) VALUES ('sub_required', '1') ON DUPLICATE KEY UPDATE setting_value = '1'");
+        const [channels] = await pool.query('SELECT * FROM mandatory_channels ORDER BY id ASC');
+        res.json({ ok: true, channels });
+    } catch (e) {
+        console.error("Kanal qo‘shish xatosi:", e);
+        res.status(500).json({ error: e.message });
+    }
 });
 
 app.post('/api/admin/channels/delete', async (req, res) => {
@@ -827,18 +840,32 @@ async function sendOtvizPost({ isFake = true, fullName = "", telegramId = "", am
     }
 }
 
-let lastFakeOtvizAt = 0;
+let isOtvizRunning = false;
 setInterval(async () => {
+    if (isOtvizRunning) return;
+    isOtvizRunning = true;
     try {
         const cfg = await getSettingsMap();
-        if (cfg.fake_otviz_enabled !== "1" || !cfg.proof_channel) return;
-        const intervalMin = Math.min(360, Math.max(1, parseInt(cfg.fake_otviz_interval || "15", 10)));
-        if (Date.now() - lastFakeOtvizAt >= intervalMin * 60 * 1000) {
-            lastFakeOtvizAt = Date.now();
-            await sendOtvizPost({ isFake: true });
+        if (cfg.fake_otviz_enabled === "1" && cfg.proof_channel) {
+            const intervalMin = Math.min(360, Math.max(1, parseInt(cfg.fake_otviz_interval || "15", 10)));
+            const lastAt = parseInt(cfg.last_fake_otviz_at || "0", 10);
+            const now = Date.now();
+            if (!lastAt || (now - lastAt) >= intervalMin * 60 * 1000) {
+                const res = await sendOtvizPost({ isFake: true });
+                if (res.ok) {
+                    await pool.query(
+                        "INSERT INTO settings (setting_key, setting_value) VALUES ('last_fake_otviz_at', ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)",
+                        [String(now)]
+                    );
+                }
+            }
         }
-    } catch (e) {}
-}, 20 * 1000);
+    } catch (e) {
+        console.error("Otviz taymer xatosi:", e.message);
+    } finally {
+        isOtvizRunning = false;
+    }
+}, 10 * 1000);
 
 // ==================== TELEGRAM BOT (100% INLINE KEYBOARD + MAJBURIY OBUNA) ====================
 const EMOJI_IDS = {
