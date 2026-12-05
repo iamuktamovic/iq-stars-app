@@ -819,9 +819,11 @@ async function api(url, body = {}) {
 async function initApp() {
     applyPrefs();
     try {
+        const webApp = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
+        if (webApp) { webApp.ready(); webApp.expand(); }
         const data = await api('/api/auth', {
-            initData: tg ? tg.initData : '',
-            fallbackUser: (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) ? tg.initDataUnsafe.user : null
+            initData: webApp ? (webApp.initData || '') : '',
+            fallbackUser: (webApp && webApp.initDataUnsafe && webApp.initDataUnsafe.user) ? webApp.initDataUnsafe.user : null
         });
         currentUser = data.user;
         userCards = data.cards || [];
