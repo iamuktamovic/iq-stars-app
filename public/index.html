@@ -1271,9 +1271,9 @@ function renderAdminChannels(list) {
         return "<div class=\"list-item\" style=\"display:flex; justify-content:space-between; align-items:center; gap:6px; opacity:" + (active ? "1" : "0.65") + ";\">" +
             "<div style=\"flex:1; min-width:0;\"><div><b>" + (c.title || "Kanal") + "</b> " + badge + "</div><div style=\"font-size:11px; color:var(--hint);\">" + c.channel_username + "</div></div>" +
             "<div style=\"display:flex; gap:4px;\">" +
-                "<button type=\"button\" class=\"btn btn-sm btn-outline\" title=\"Vaqtincha o‘chirish/yoqish\" onclick=\"toggleMandatoryChannel(" + c.id + ")\">" + (active ? "⏸" : "▶️") + "</button>" +
-                "<button type=\"button\" class=\"btn btn-sm btn-outline\" title=\"Tahrirlash\" onclick=\"startEditChannel(" + c.id + ")\">✏️</button>" +
-                "<button type=\"button\" class=\"btn btn-sm btn-danger\" title=\"O‘chirish\" onclick=\"deleteMandatoryChannel(" + c.id + ")\">🗑</button>" +
+                "<button type=\"button\" class=\"btn btn-sm btn-outline\" onclick=\"toggleMandatoryChannel(" + c.id + ")\">" + (active ? "⏸" : "▶️") + "</button>" +
+                "<button type=\"button\" class=\"btn btn-sm btn-outline\" onclick=\"startEditChannel(" + c.id + ")\">✏️</button>" +
+                "<button type=\"button\" class=\"btn btn-sm btn-danger\" onclick=\"deleteMandatoryChannel(" + c.id + ")\">🗑</button>" +
             "</div></div>";
     }).join("");
 }
