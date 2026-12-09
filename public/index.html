@@ -423,14 +423,7 @@
             <div><h3 style="font-size:16px;">🛡 Super Admin <span style="font-size:11px; color:var(--accent);">v1.0</span></h3><div style="font-size:11px; color:var(--green);">🟢 <span id="admOnlineTop">0</span> online</div></div>
             <button class="btn btn-sm btn-outline" onclick="exitAdmin()">Chiqish</button>
         </div>
-        <div class="admin-tabs">
-            <button class="admin-tab active" onclick="switchAdminTab('stats', this)">📊 Statistika</button>
-            <button class="admin-tab" onclick="switchAdminTab('fintech', this)">💳 IQ Pay & Foiz</button>
-            <button class="admin-tab" onclick="switchAdminTab('users', this)">👥 Userlar</button>
-            <button class="admin-tab" onclick="switchAdminTab('questions', this)">❓ Savollar</button>
-            <button class="admin-tab" onclick="switchAdminTab('withdraws', this)">💸 To‘lov</button>
-            <button class="admin-tab" onclick="switchAdminTab('settings', this)">⚙️ Tizim</button>
-        </div>
+        
 
         <div id="admin-sec-stats">
             <div class="glass-panel">
@@ -565,6 +558,32 @@
             <div id="admChannelsList"></div>
         </div>
 
+        <!-- PROMO KODLAR BO'LIMI -->
+        <div id="admin-sec-promos" class="glass-panel hidden">
+            <div style="background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.1); border-radius:12px; padding:12px; margin-bottom:12px;">
+                <div style="font-size:13px; font-weight:700; margin-bottom:8px;">🎟 Yangi promo kod yaratish</div>
+                <div class="form-group"><label>Promo kod (masalan: YANGIYIL2027)</label><input type="text" id="admPromoCode" class="input" style="text-transform:uppercase;" placeholder="YANGIYIL2027"></div>
+                <div style="display:flex; gap:8px;">
+                    <div class="form-group" style="flex:1;"><label>Mukofot (Stars)</label><input type="number" id="admPromoReward" class="input" value="25" min="1"></div>
+                    <div class="form-group" style="flex:1;"><label>Maks. odam soni</label><input type="number" id="admPromoMax" class="input" value="50" min="1"></div>
+                </div>
+                <div class="form-group">
+                    <label>Amal qilish muddati (daqiqa, 0 = cheksiz)</label>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
+                        <button type="button" class="btn btn-sm btn-outline" onclick="document.getElementById('admPromoDur').value=0">Cheksiz</button>
+                        <button type="button" class="btn btn-sm btn-outline" onclick="document.getElementById('admPromoDur').value=30">30 min</button>
+                        <button type="button" class="btn btn-sm btn-outline" onclick="document.getElementById('admPromoDur').value=60">1 soat</button>
+                        <button type="button" class="btn btn-sm btn-outline" onclick="document.getElementById('admPromoDur').value=1440">1 kun</button>
+                        <button type="button" class="btn btn-sm btn-outline" onclick="document.getElementById('admPromoDur').value=10080">7 kun</button>
+                    </div>
+                    <input type="number" id="admPromoDur" class="input" value="0" min="0">
+                </div>
+                <button type="button" class="btn btn-sm btn-success" onclick="createAdminPromo()">✅ Promo kodni yaratish</button>
+            </div>
+            <div style="font-size:12px; font-weight:700; margin-bottom:6px; color:var(--hint);">Mavjud promo kodlar:</div>
+            <div id="admPromosList"></div>
+        </div>
+
         <!-- 2-BO‘LIM: OTVIZ TAYMER -->
         <div id="admin-sec-timer" class="glass-panel hidden">
             <div class="form-group">
@@ -653,12 +672,25 @@
 
 <!-- BOTTOM DOCK -->
 <div class="bottom-dock-wrap">
-    <nav class="bottom-nav">
-        <button class="nav-item active" id="nav-quiz" onclick="switchView('quiz')"><span>🧠</span><span data-i18n="nav_quiz">IQ Test</span></button>
-        <button class="nav-item" id="nav-card" onclick="switchView('card')"><span>💳</span><span data-i18n="nav_card">IQ Pay</span></button>
-        <button class="nav-item" id="nav-referral" onclick="switchView('referral')"><span>👥</span><span data-i18n="nav_ref">Referal</span></button>
-        <button class="nav-item" id="nav-profile" onclick="switchView('profile')"><span>👤</span><span data-i18n="nav_prof">Profil</span></button>
-        <button class="nav-item" id="nav-settings" onclick="switchView('settings')"><span>⚙️</span><span data-i18n="nav_set">Sozlama</span></button>
+    <nav class="bottom-nav" id="userBottomNav">
+        <div class="nav-item active" onclick="switchTab('quiz', this)"><span class="nav-icon">🧠</span><span>IQ Test</span></div>
+        <div class="nav-item" onclick="switchTab('pay', this)"><span class="nav-icon">💳</span><span>IQ Pay</span></div>
+        <div class="nav-item" onclick="switchTab('ref', this)"><span class="nav-icon">🎁</span><span>Referal</span></div>
+        <div class="nav-item" onclick="switchTab('profile', this)"><span class="nav-icon">👤</span><span>Profil</span></div>
+        <div class="nav-item hidden" id="navAdminBtn" onclick="switchTab('admin', this)"><span class="nav-icon">👑</span><span>Admin</span></div>
+    </nav>
+
+    <!-- ADMIN PANEL UCHUN ALOHIDA PASTKI NAVIGATSIYA MENYUSI -->
+    <nav class="bottom-nav hidden" id="adminBottomNav" style="overflow-x:auto; justify-content:flex-start; gap:4px; padding:6px 8px;">
+        <div class="nav-item admin-nav-item active" style="min-width:62px;" onclick="switchAdminTab('stats', this)"><span class="nav-icon">📊</span><span>Statistika</span></div>
+        <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('users', this)"><span class="nav-icon">👥</span><span>Userlar</span></div>
+        <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('channels', this)"><span class="nav-icon">📢</span><span>Kanallar</span></div>
+        <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('timer', this)"><span class="nav-icon">⏱</span><span>Taymer</span></div>
+        <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('promos', this)"><span class="nav-icon">🎟</span><span>Promo</span></div>
+        <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('questions', this)"><span class="nav-icon">❓</span><span>Savollar</span></div>
+        <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('withdraws', this)"><span class="nav-icon">💸</span><span>Yechish</span></div>
+        <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('settings', this)"><span class="nav-icon">⚙️</span><span>Sozlama</span></div>
+        <div class="nav-item" style="min-width:58px; color:#f87171;" onclick="exitAdminToUser()"><span class="nav-icon">🚪</span><span>Chiqish</span></div>
     </nav>
 </div>
 
@@ -891,6 +923,11 @@ async function initApp() {
         userReferrals = data.referrals;
         userTransfers = data.transfers;
         appConfig = data.config;
+        const navAdm = document.getElementById('navAdminBtn');
+        if (navAdm) {
+            if (data.isAdmin) navAdm.classList.remove('hidden');
+            else navAdm.classList.add('hidden');
+        }
         if (data.subRequired && data.missingChannels && data.missingChannels.length) {
             openSubModal(data.missingChannels);
         } else {
@@ -1361,6 +1398,86 @@ async function sendTestOtviz() {
         await api("/api/admin/otviz/test", { password: activeAdminPass });
         showToast("✅ Otviz kanaliga yuborildi!");
     } catch (e) { showToast("❌ " + e.message); }
+}
+
+
+function exitAdminToUser() {
+    document.getElementById('adminBottomNav').classList.add('hidden');
+    document.getElementById('userBottomNav').classList.remove('hidden');
+    const firstNav = document.querySelector('#userBottomNav .nav-item');
+    switchTab('quiz', firstNav);
+}
+
+async function redeemUserPromo() {
+    const inp = document.getElementById('userPromoInput');
+    const code = (inp.value || '').trim().toUpperCase();
+    if (!code) return showToast('Promo kodni kiriting!');
+    try {
+        const r = await api('/api/promo/redeem', { telegram_id: currentUser.telegram_id, code });
+        inp.value = '';
+        currentUser = r.user;
+        userCards = r.cards || [];
+        if (typeof renderAll === 'function') renderAll();
+        showToast('🎉 +' + r.reward + ' ⭐ promo kod orqali qo‘shildi!');
+    } catch (e) {
+        showToast('❌ ' + e.message);
+    }
+}
+
+async function loadAdminPromos() {
+    try {
+        const r = await api('/api/admin/promos/list', { password: activeAdminPass });
+        renderAdminPromos(r.promos || []);
+    } catch (e) {}
+}
+
+function renderAdminPromos(list) {
+    const el = document.getElementById('admPromosList');
+    if (!el) return;
+    if (!list.length) {
+        el.innerHTML = '<div style="font-size:12px; color:var(--hint);">Hozircha promo kod yo‘q</div>';
+        return;
+    }
+    el.innerHTML = list.map(p => {
+        const active = Number(p.is_active) !== 0;
+        const badge = active ? '<span style="color:#4ade80; font-size:11px;">● Faol</span>' : '<span style="color:#f87171; font-size:11px;">⏸ O‘chiq</span>';
+        return '<div class="list-item" style="display:flex; justify-content:space-between; align-items:center; gap:6px;">' +
+            '<div><div><b>' + p.code + '</b> (' + p.reward + ' ⭐) ' + badge + '</div>' +
+            '<div style="font-size:11px; color:var(--hint);">Ishlatildi: ' + p.used_count + '/' + p.max_uses + '</div></div>' +
+            '<div style="display:flex; gap:4px;">' +
+                '<button type="button" class="btn btn-sm btn-outline" onclick="toggleAdminPromo(' + p.id + ')">' + (active ? '⏸' : '▶️') + '</button>' +
+                '<button type="button" class="btn btn-sm btn-danger" onclick="deleteAdminPromo(' + p.id + ')">🗑</button>' +
+            '</div></div>';
+    }).join('');
+}
+
+async function createAdminPromo() {
+    const code = document.getElementById('admPromoCode').value.trim().toUpperCase();
+    const reward = document.getElementById('admPromoReward').value;
+    const maxUses = document.getElementById('admPromoMax').value;
+    const durationMin = document.getElementById('admPromoDur').value;
+    if (!code) return showToast('Promo kod nomini kiriting!');
+    try {
+        const r = await api('/api/admin/promos/add', { password: activeAdminPass, code, reward, maxUses, durationMin });
+        document.getElementById('admPromoCode').value = '';
+        renderAdminPromos(r.promos);
+        showToast('✅ Promo kod yaratildi!');
+    } catch (e) { showToast('❌ ' + e.message); }
+}
+
+async function toggleAdminPromo(id) {
+    try {
+        const r = await api('/api/admin/promos/toggle', { password: activeAdminPass, id });
+        renderAdminPromos(r.promos);
+    } catch (e) { showToast('❌ ' + e.message); }
+}
+
+async function deleteAdminPromo(id) {
+    try {
+        const r = await api('/api/admin/promos/delete', { password: activeAdminPass, id });
+        renderAdminPromos(r.promos);
+        showToast('🗑 Promo kod o‘chirildi');
+    } catch (e) { showToast('❌ ' + e.message); }
 }
 
 function exitAdmin() { activeAdminPass = ''; initApp(); switchView('settings'); }

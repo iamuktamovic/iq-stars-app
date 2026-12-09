@@ -108,12 +108,34 @@ async function initDB() {
     `);
 
     await pool.query(`
-        await pool.query(`CREATE TABLE IF NOT EXISTS mandatory_channels (
+        await pool.query(`await pool.query(`CREATE TABLE IF NOT EXISTS mandatory_channels (
             id INT AUTO_INCREMENT PRIMARY KEY,
             title VARCHAR(150) DEFAULT 'Kanal',
             channel_username VARCHAR(150) NOT NULL,
             invite_link VARCHAR(255) DEFAULT '',
             is_active TINYINT(1) DEFAULT 1
+        )`);
+        await pool.query("ALTER TABLE mandatory_channels ADD COLUMN title VARCHAR(150) DEFAULT 'Kanal'").catch(() => {});
+        await pool.query("ALTER TABLE mandatory_channels ADD COLUMN invite_link VARCHAR(255) DEFAULT ''").catch(() => {});
+        await pool.query("ALTER TABLE mandatory_channels ADD COLUMN is_active TINYINT(1) DEFAULT 1").catch(() => {});
+
+        await pool.query(`CREATE TABLE IF NOT EXISTS promo_codes (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            code VARCHAR(64) UNIQUE NOT NULL,
+            reward INT NOT NULL DEFAULT 10,
+            max_uses INT NOT NULL DEFAULT 100,
+            used_count INT NOT NULL DEFAULT 0,
+            expires_at DATETIME NULL,
+            is_active TINYINT(1) DEFAULT 1,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )`);
+
+        await pool.query(`CREATE TABLE IF NOT EXISTS promo_uses (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            promo_id INT NOT NULL,
+            telegram_id BIGINT NOT NULL,
+            used_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_promo_user (promo_id, telegram_id)
         )`);
         await pool.query("ALTER TABLE mandatory_channels ADD COLUMN title VARCHAR(150) DEFAULT 'Kanal'").catch(() => {});
         await pool.query("ALTER TABLE mandatory_channels ADD COLUMN invite_link VARCHAR(255) DEFAULT ''").catch(() => {});
@@ -280,7 +302,10 @@ app.post('/api/auth', async (req, res) => {
         const [cards] = await pool.query('SELECT * FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC', [tgUser.id]);
         const [transfers] = await pool.query('SELECT * FROM transfers WHERE sender_id = ? OR receiver_id = ? ORDER BY id DESC LIMIT 25', [tgUser.id, tgUser.id]);
 
+        const envAdminId = String(process.env.ADMIN_TELEGRAM_ID || cfg.admin_telegram_id || '').trim();
+        const isAdmin = Boolean(envAdminId && String(tgUser.id) === envAdminId);
         res.json({
+            isAdmin,
             user,
             cards,
             subRequired: !subCheck.ok,
@@ -874,6 +899,180 @@ app.post('/api/admin/otviz/test', async (req, res) => {
 });
 
 
+// ==================== PROMO KOD, KANALLAR VA OTVIZ TAYMER API ====================
+app.post('/api/promo/redeem', async (req, res) => {
+    const conn = await pool.getConnection();
+    try {
+        const telegram_id = Number(req.body.telegram_id);
+        const code = String(req.body.code || '').trim().toUpperCase();
+        if (!telegram_id || !code) { conn.release(); return res.status(400).json({ error: 'Promo kodni kiriting' }); }
+
+        await conn.beginTransaction();
+        const [[promo]] = await conn.query('SELECT * FROM promo_codes WHERE UPPER(code) = ? FOR UPDATE', [code]);
+        if (!promo) { await conn.rollback(); conn.release(); return res.status(404).json({ error: 'Bunday promo kod topilmadi' }); }
+        if (Number(promo.is_active) === 0) { await conn.rollback(); conn.release(); return res.status(400).json({ error: 'Bu promo kod vaqtincha to‘xtatilgan' }); }
+        if (promo.expires_at && new Date(promo.expires_at) <= new Date()) { await conn.rollback(); conn.release(); return res.status(400).json({ error: 'Promo kod muddati tugagan' }); }
+        if (promo.used_count >= promo.max_uses) { await conn.rollback(); conn.release(); return res.status(400).json({ error: 'Promo kod limiti tugagan' }); }
+
+        const [[already]] = await conn.query('SELECT id FROM promo_uses WHERE promo_id = ? AND telegram_id = ?', [promo.id, telegram_id]);
+        if (already) { await conn.rollback(); conn.release(); return res.status(400).json({ error: 'Siz bu promo koddan allaqachon foydalangansiz' }); }
+
+        await conn.query('INSERT INTO promo_uses (promo_id, telegram_id) VALUES (?, ?)', [promo.id, telegram_id]);
+        await conn.query('UPDATE promo_codes SET used_count = used_count + 1 WHERE id = ?', [promo.id]);
+
+        const [[primaryCard]] = await conn.query('SELECT id FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC LIMIT 1 FOR UPDATE', [telegram_id]);
+        if (primaryCard) {
+            await conn.query('UPDATE cards SET balance = balance + ? WHERE id = ?', [promo.reward, primaryCard.id]);
+        } else {
+            await conn.query('UPDATE users SET stars = stars + ? WHERE telegram_id = ?', [promo.reward, telegram_id]);
+        }
+
+        await conn.commit();
+        const [[user]] = await pool.query('SELECT * FROM users WHERE telegram_id = ?', [telegram_id]);
+        const [cards] = await pool.query('SELECT * FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC', [telegram_id]);
+        conn.release();
+        res.json({ ok: true, reward: promo.reward, user, cards });
+    } catch (e) {
+        await conn.rollback().catch(() => {});
+        conn.release();
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/admin/promos/list', async (req, res) => {
+    try {
+        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        const [promos] = await pool.query('SELECT * FROM promo_codes ORDER BY id DESC');
+        res.json({ ok: true, promos });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/admin/promos/add', async (req, res) => {
+    try {
+        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        const code = String(req.body.code || '').trim().toUpperCase();
+        const reward = Math.max(1, parseInt(req.body.reward, 10) || 10);
+        const maxUses = Math.max(1, parseInt(req.body.maxUses, 10) || 50);
+        const durationMin = parseInt(req.body.durationMin, 10) || 0;
+        if (!code) return res.status(400).json({ error: 'Promo kod matnini kiriting' });
+
+        const expiresAt = durationMin > 0 ? new Date(Date.now() + durationMin * 60 * 1000) : null;
+        await pool.query(
+            'INSERT INTO promo_codes (code, reward, max_uses, expires_at, is_active) VALUES (?, ?, ?, ?, 1)',
+            [code, reward, maxUses, expiresAt]
+        );
+        const [promos] = await pool.query('SELECT * FROM promo_codes ORDER BY id DESC');
+        res.json({ ok: true, promos });
+    } catch (e) {
+        if (e.code === 'ER_DUP_ENTRY') return res.status(400).json({ error: 'Bu promo kod allaqachon mavjud' });
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/admin/promos/toggle', async (req, res) => {
+    try {
+        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        await pool.query('UPDATE promo_codes SET is_active = IF(is_active = 1, 0, 1) WHERE id = ?', [req.body.id]);
+        const [promos] = await pool.query('SELECT * FROM promo_codes ORDER BY id DESC');
+        res.json({ ok: true, promos });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/admin/promos/delete', async (req, res) => {
+    try {
+        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        await pool.query('DELETE FROM promo_codes WHERE id = ?', [req.body.id]);
+        await pool.query('DELETE FROM promo_uses WHERE promo_id = ?', [req.body.id]);
+        const [promos] = await pool.query('SELECT * FROM promo_codes ORDER BY id DESC');
+        res.json({ ok: true, promos });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/admin/channels/add', async (req, res) => {
+    try {
+        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        const title = String(req.body.title || 'Kanal').trim() || 'Kanal';
+        const channel_username = String(req.body.channel_username || '').trim();
+        const invite_link = String(req.body.invite_link || '').trim();
+        if (!channel_username) return res.status(400).json({ error: 'Kanal @username yoki ID kiriting' });
+        await pool.query(
+            'INSERT INTO mandatory_channels (title, channel_username, invite_link, is_active) VALUES (?, ?, ?, 1)',
+            [title, channel_username, invite_link]
+        );
+        await pool.query("INSERT INTO settings (setting_key, setting_value) VALUES ('sub_required', '1') ON DUPLICATE KEY UPDATE setting_value = '1'");
+        const [channels] = await pool.query('SELECT * FROM mandatory_channels ORDER BY id ASC');
+        res.json({ ok: true, channels });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/admin/channels/edit', async (req, res) => {
+    try {
+        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        const { id, title, channel_username, invite_link } = req.body;
+        await pool.query(
+            'UPDATE mandatory_channels SET title = ?, channel_username = ?, invite_link = ? WHERE id = ?',
+            [String(title || 'Kanal').trim() || 'Kanal', String(channel_username || '').trim(), String(invite_link || '').trim(), id]
+        );
+        const [channels] = await pool.query('SELECT * FROM mandatory_channels ORDER BY id ASC');
+        res.json({ ok: true, channels });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/admin/channels/toggle', async (req, res) => {
+    try {
+        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        await pool.query('UPDATE mandatory_channels SET is_active = IF(is_active = 1, 0, 1) WHERE id = ?', [req.body.id]);
+        const [channels] = await pool.query('SELECT * FROM mandatory_channels ORDER BY id ASC');
+        res.json({ ok: true, channels });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/admin/channels/delete', async (req, res) => {
+    try {
+        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        await pool.query('DELETE FROM mandatory_channels WHERE id = ?', [req.body.id]);
+        const [channels] = await pool.query('SELECT * FROM mandatory_channels ORDER BY id ASC');
+        res.json({ ok: true, channels });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/admin/otviz/save', async (req, res) => {
+    try {
+        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        const proofChannel = String(req.body.proofChannel || '').trim();
+        const enabled = req.body.fakeOtvizEnabled ? '1' : '0';
+        const intervalMin = Math.min(360, Math.max(1, parseInt(req.body.fakeOtvizInterval, 10) || 15));
+        const pairs = [
+            ['proof_channel', proofChannel],
+            ['fake_otviz_enabled', enabled],
+            ['fake_otviz_interval', String(intervalMin)],
+            ['last_fake_otviz_at', '0']
+        ];
+        for (const [k, v] of pairs) {
+            await pool.query('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)', [k, v]);
+        }
+        let testErr = null;
+        if (enabled === '1' && proofChannel) {
+            const firstSend = await sendOtvizPost({ isFake: true });
+            if (firstSend.ok) {
+                await pool.query("INSERT INTO settings (setting_key, setting_value) VALUES ('last_fake_otviz_at', ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)", [String(Date.now())]);
+            } else {
+                testErr = firstSend.error;
+            }
+        }
+        res.json({ ok: true, warning: testErr });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/admin/otviz/test', async (req, res) => {
+    try {
+        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        const sent = await sendOtvizPost({ isFake: true });
+        if (!sent.ok) return res.status(400).json({ error: sent.error });
+        res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // ==================== OTVIZ (ISBOT) KANALI VA TAYMER ====================
 const FAKE_NAMES = [
     "Jasurbek Karimov", "Madina Aliyeva", "Sardor Tursunov", "Nilufar Rahmonova",
@@ -1145,6 +1344,13 @@ bot.action("menu_withdraw", async (ctx) => {
     if (!(await ensureBotSubscribed(ctx, true))) return;
     const cfg = await getSettingsMap();
     const text = `<b>Stars Yechib Olish</b>\n\n<b>Minimal yechish:</b> ${cfg.min_withdraw || 50} ⭐\n<b>Minimal referal:</b> ${cfg.min_referrals || 5} ta\n\nYechish uchun ilovani ochib <b>Profil</b> bo‘limidan so‘rov yuboring:`;
+    await ctx.editMessageText(text, { parse_mode: "HTML", ...getBackToMenuKeyboard() }).catch(() => {});
+});
+
+bot.action("menu_promo", async (ctx) => {
+    await ctx.answerCbQuery().catch(() => {});
+    if (!(await ensureBotSubscribed(ctx, true))) return;
+    const text = `🎟 <b>Promo Kodlar</b> ❄️\n\nMaxsus promo kodni kiritib bepul <b>Stars</b> oling!\n\n👇 Ilovani oching va <b>Profil → Promo kod</b> bo‘limida kodingizni faollashtiring:`;
     await ctx.editMessageText(text, { parse_mode: "HTML", ...getBackToMenuKeyboard() }).catch(() => {});
 });
 
