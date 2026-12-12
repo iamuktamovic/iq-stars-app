@@ -899,6 +899,9 @@ async function api(url, body = {}) {
     if (body && typeof body === 'object' && !body.telegram_id && typeof currentUser !== 'undefined' && currentUser && currentUser.telegram_id) {
         body.telegram_id = currentUser.telegram_id;
     }
+    if (body && typeof body === 'object' && !body.telegram_id && typeof currentUser !== 'undefined' && currentUser && currentUser.telegram_id) {
+        body.telegram_id = currentUser.telegram_id;
+    }
     const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Server xatosi');
