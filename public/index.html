@@ -896,6 +896,9 @@ let chartCfg = JSON.parse(localStorage.getItem('iq_admin_chart_cfg_v1')) || { ..
 function showToast(m) { const el = document.getElementById('toast'); el.textContent = localizeText(m); el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 2600); }
 function closeModal(id) { document.getElementById(id).classList.remove('open'); }
 async function api(url, body = {}) {
+    if (body && typeof body === 'object' && !body.telegram_id && typeof currentUser !== 'undefined' && currentUser && currentUser.telegram_id) {
+        body.telegram_id = currentUser.telegram_id;
+    }
     const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Server xatosi');
@@ -1582,6 +1585,31 @@ window.exitAdminToUser = function() {
         <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('settings', this)"><span class="nav-icon">⚙️</span><span>Sozlama</span></div>
         <div class="nav-item" style="min-width:58px; color:#f87171;" onclick="exitAdminToUser()"><span class="nav-icon">🚪</span><span>Chiqish</span></div>
     </nav>
+
+
+<style>
+#winterSnowLayer { position: fixed; inset: 0; pointer-events: none; z-index: 9998; overflow: hidden; }
+.snowflake { position: absolute; top: -12px; color: rgba(255,255,255,0.75); user-select: none; animation: snowFall linear infinite; }
+@keyframes snowFall { 0% { transform: translateY(-10px) rotate(0deg); } 100% { transform: translateY(105vh) rotate(360deg); } }
+</style>
+<div id="winterSnowLayer"></div>
+<script>
+(function(){
+    const layer = document.getElementById('winterSnowLayer');
+    if (!layer) return;
+    for (let i = 0; i < 22; i++) {
+        const f = document.createElement('div');
+        f.className = 'snowflake';
+        f.textContent = i % 3 === 0 ? '❄' : '•';
+        f.style.left = (Math.random() * 100) + 'vw';
+        f.style.fontSize = (8 + Math.random() * 8) + 'px';
+        f.style.opacity = (0.35 + Math.random() * 0.5).toFixed(2);
+        f.style.animationDuration = (6 + Math.random() * 8) + 's';
+        f.style.animationDelay = (-Math.random() * 10) + 's';
+        layer.appendChild(f);
+    }
+})();
+</script>
 
 </body>
 </html>

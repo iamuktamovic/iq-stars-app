@@ -614,6 +614,18 @@ app.post('/api/withdraw', async (req, res) => {
 });
 
 // ==================== ADMIN API ====================
+
+async function isAuthorizedAdmin(req) {
+    const body = req.body || {};
+    const pass = body.password;
+    if (pass && (await checkAdmin(pass))) return true;
+    const reqTgId = String(body.telegram_id || req.headers['x-telegram-id'] || '').trim();
+    if (!reqTgId) return false;
+    const cfg = await getSettingsMap().catch(() => ({}));
+    const envAdminId = String(process.env.ADMIN_TELEGRAM_ID || cfg.admin_telegram_id || '').trim();
+    return Boolean(envAdminId && reqTgId === envAdminId);
+}
+
 async function checkAdmin(pass) {
     const cfg = await getSettingsMap();
     return cfg.admin_pass === pass;
@@ -621,7 +633,7 @@ async function checkAdmin(pass) {
 
 app.post('/api/admin/dashboard', async (req, res) => {
     try {
-        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Parol noto‘g‘ri!' });
+        if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Parol noto‘g‘ri!' });
         const cfg = await getSettingsMap();
 
         const [[stats]] = await pool.query(`
@@ -674,7 +686,7 @@ app.post('/api/admin/dashboard', async (req, res) => {
 });
 
 app.post('/api/admin/user/action', async (req, res) => {
-    if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+    if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
     const { telegram_id, action, amount, minutes } = req.body;
     if (action === 'add_stars') {
         const [[card]] = await pool.query('SELECT id FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC LIMIT 1', [telegram_id]);
@@ -691,7 +703,7 @@ app.post('/api/admin/user/action', async (req, res) => {
 });
 
 app.post('/api/admin/question', async (req, res) => {
-    if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+    if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
     const { id, difficulty, stage, q, options, answer, stars } = req.body;
     const clampedStars = Math.min(30, Math.max(7, parseInt(stars, 10) || 10));
     const stg = Math.min(5, Math.max(1, parseInt(stage, 10) || 1));
@@ -701,7 +713,7 @@ app.post('/api/admin/question', async (req, res) => {
 });
 
 app.post('/api/admin/question/delete', async (req, res) => {
-    if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+    if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
     await pool.query('DELETE FROM questions WHERE id = ?', [req.body.id]);
     res.json({ ok: true });
 });
@@ -741,7 +753,7 @@ app.post('/api/admin/withdraw/process', async (req, res) => {
 });
 
 app.post('/api/admin/settings', async (req, res) => {
-    if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+    if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
     const {
         minWithdraw, minReferrals, referralBonus, botUsername, proofChannel,
         subRequired, ownTransferFee, p2pTransferFee, adminTelegramId, newPassword,
@@ -779,7 +791,7 @@ app.get('/api/admin/channels', async (req, res) => {
 
 app.post('/api/admin/channels/add', async (req, res) => {
     try {
-        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
         const title = String(req.body.title || 'Kanal').trim() || 'Kanal';
         const channel_username = String(req.body.channel_username || '').trim();
         const invite_link = String(req.body.invite_link || '').trim();
@@ -798,7 +810,7 @@ app.post('/api/admin/channels/add', async (req, res) => {
 
 app.post('/api/admin/channels/edit', async (req, res) => {
     try {
-        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
         const { id, title, channel_username, invite_link } = req.body;
         await pool.query(
             'UPDATE mandatory_channels SET title = ?, channel_username = ?, invite_link = ? WHERE id = ?',
@@ -813,7 +825,7 @@ app.post('/api/admin/channels/edit', async (req, res) => {
 
 app.post('/api/admin/channels/toggle', async (req, res) => {
     try {
-        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
         await pool.query('UPDATE mandatory_channels SET is_active = IF(is_active = 1, 0, 1) WHERE id = ?', [req.body.id]);
         const [channels] = await pool.query('SELECT * FROM mandatory_channels ORDER BY id ASC');
         res.json({ ok: true, channels });
@@ -824,7 +836,7 @@ app.post('/api/admin/channels/toggle', async (req, res) => {
 
 app.post('/api/admin/channels/delete', async (req, res) => {
     try {
-        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
         await pool.query('DELETE FROM mandatory_channels WHERE id = ?', [req.body.id]);
         const [channels] = await pool.query('SELECT * FROM mandatory_channels ORDER BY id ASC');
         res.json({ ok: true, channels });
@@ -835,7 +847,7 @@ app.post('/api/admin/channels/delete', async (req, res) => {
 
 app.post('/api/admin/otviz/save', async (req, res) => {
     try {
-        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
         const proofChannel = String(req.body.proofChannel || '').trim();
         const enabled = req.body.fakeOtvizEnabled ? '1' : '0';
         const intervalMin = Math.min(360, Math.max(1, parseInt(req.body.fakeOtvizInterval, 10) || 15));
@@ -865,7 +877,7 @@ app.post('/api/admin/otviz/save', async (req, res) => {
 
 app.post('/api/admin/channels/add_legacy', async (req, res) => {
     try {
-        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
         const title = String(req.body.title || 'Kanal').trim() || 'Kanal';
         const channel_username = String(req.body.channel_username || '').trim();
         const invite_link = String(req.body.invite_link || '').trim();
@@ -884,14 +896,14 @@ app.post('/api/admin/channels/add_legacy', async (req, res) => {
 });
 
 app.post('/api/admin/channels/delete', async (req, res) => {
-    if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+    if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
     await pool.query('DELETE FROM mandatory_channels WHERE id = ?', [req.body.id]);
     const [channels] = await pool.query('SELECT * FROM mandatory_channels ORDER BY id ASC');
     res.json({ ok: true, channels });
 });
 
 app.post('/api/admin/otviz/test', async (req, res) => {
-    if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+    if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
     const sent = await sendOtvizPost({ isFake: true });
     if (!sent.ok) return res.status(400).json({ error: sent.error });
     res.json({ ok: true });
@@ -940,7 +952,7 @@ app.post('/api/promo/redeem', async (req, res) => {
 
 app.post('/api/admin/promos/list', async (req, res) => {
     try {
-        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
         const [promos] = await pool.query('SELECT * FROM promo_codes ORDER BY id DESC');
         res.json({ ok: true, promos });
     } catch (e) { res.status(500).json({ error: e.message }); }
@@ -948,7 +960,7 @@ app.post('/api/admin/promos/list', async (req, res) => {
 
 app.post('/api/admin/promos/add', async (req, res) => {
     try {
-        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
         const code = String(req.body.code || '').trim().toUpperCase();
         const reward = Math.max(1, parseInt(req.body.reward, 10) || 10);
         const maxUses = Math.max(1, parseInt(req.body.maxUses, 10) || 50);
@@ -970,7 +982,7 @@ app.post('/api/admin/promos/add', async (req, res) => {
 
 app.post('/api/admin/promos/toggle', async (req, res) => {
     try {
-        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
         await pool.query('UPDATE promo_codes SET is_active = IF(is_active = 1, 0, 1) WHERE id = ?', [req.body.id]);
         const [promos] = await pool.query('SELECT * FROM promo_codes ORDER BY id DESC');
         res.json({ ok: true, promos });
@@ -979,7 +991,7 @@ app.post('/api/admin/promos/toggle', async (req, res) => {
 
 app.post('/api/admin/promos/delete', async (req, res) => {
     try {
-        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
         await pool.query('DELETE FROM promo_codes WHERE id = ?', [req.body.id]);
         await pool.query('DELETE FROM promo_uses WHERE promo_id = ?', [req.body.id]);
         const [promos] = await pool.query('SELECT * FROM promo_codes ORDER BY id DESC');
@@ -989,7 +1001,7 @@ app.post('/api/admin/promos/delete', async (req, res) => {
 
 app.post('/api/admin/channels/add', async (req, res) => {
     try {
-        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
         const title = String(req.body.title || 'Kanal').trim() || 'Kanal';
         const channel_username = String(req.body.channel_username || '').trim();
         const invite_link = String(req.body.invite_link || '').trim();
@@ -1006,7 +1018,7 @@ app.post('/api/admin/channels/add', async (req, res) => {
 
 app.post('/api/admin/channels/edit', async (req, res) => {
     try {
-        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
         const { id, title, channel_username, invite_link } = req.body;
         await pool.query(
             'UPDATE mandatory_channels SET title = ?, channel_username = ?, invite_link = ? WHERE id = ?',
@@ -1019,7 +1031,7 @@ app.post('/api/admin/channels/edit', async (req, res) => {
 
 app.post('/api/admin/channels/toggle', async (req, res) => {
     try {
-        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
         await pool.query('UPDATE mandatory_channels SET is_active = IF(is_active = 1, 0, 1) WHERE id = ?', [req.body.id]);
         const [channels] = await pool.query('SELECT * FROM mandatory_channels ORDER BY id ASC');
         res.json({ ok: true, channels });
@@ -1028,7 +1040,7 @@ app.post('/api/admin/channels/toggle', async (req, res) => {
 
 app.post('/api/admin/channels/delete', async (req, res) => {
     try {
-        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
         await pool.query('DELETE FROM mandatory_channels WHERE id = ?', [req.body.id]);
         const [channels] = await pool.query('SELECT * FROM mandatory_channels ORDER BY id ASC');
         res.json({ ok: true, channels });
@@ -1037,7 +1049,7 @@ app.post('/api/admin/channels/delete', async (req, res) => {
 
 app.post('/api/admin/otviz/save', async (req, res) => {
     try {
-        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
         const proofChannel = String(req.body.proofChannel || '').trim();
         const enabled = req.body.fakeOtvizEnabled ? '1' : '0';
         const intervalMin = Math.min(360, Math.max(1, parseInt(req.body.fakeOtvizInterval, 10) || 15));
@@ -1065,7 +1077,7 @@ app.post('/api/admin/otviz/save', async (req, res) => {
 
 app.post('/api/admin/otviz/test', async (req, res) => {
     try {
-        if (!(await checkAdmin(req.body.password))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+        if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
         const sent = await sendOtvizPost({ isFake: true });
         if (!sent.ok) return res.status(400).json({ error: sent.error });
         res.json({ ok: true });
