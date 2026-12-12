@@ -360,6 +360,13 @@
 
     <!-- 4. PROFILE -->
     <div id="view-profile" class="hidden ios-enter">
+        <div class="glass-panel" style="margin-bottom:12px;">
+            <div style="font-size:14px; font-weight:700; margin-bottom:8px;">🎟 Promo kodni faollashtirish ❄️</div>
+            <div style="display:flex; gap:8px;">
+                <input type="text" id="userPromoInput" class="input" placeholder="PROMO2027" style="text-transform:uppercase; margin:0;">
+                <button type="button" class="btn btn-sm btn-success" style="white-space:nowrap;" onclick="redeemUserPromo()">✨ Olish</button>
+            </div>
+        </div>
         <div class="guide-banner" data-i18n="prof_guide"></div>
         <div class="glass-panel">
             <h3 style="font-size:16px; margin-bottom:12px;" data-i18n="prof_title"></h3>
@@ -1474,31 +1481,44 @@ function exitAdmin() { activeAdminPass = ''; initApp(); switchView('settings'); 
 initApp();
 
 
-// === UNIVERSAL NAVIGATION OVERRIDE ===
-window.switchTab = function(tabId, el) {
-    document.querySelectorAll('.section').forEach(s => {
-        s.classList.remove('active');
-        s.style.display = 'none';
+
+
+// === UNIVERSAL VIEW ROUTER (100% WORKING) ===
+window.switchTab = function(targetId, el) {
+    // Eski qisqa nomlar kelsa ham view-* ga moslaymiz
+    const map = {
+        quiz: 'view-quiz',
+        pay: 'view-card',
+        card: 'view-card',
+        ref: 'view-referral',
+        referral: 'view-referral',
+        profile: 'view-profile',
+        prof: 'view-profile',
+        settings: 'view-settings',
+        set: 'view-settings',
+        admin: 'view-admin'
+    };
+    const resolvedId = map[targetId] || targetId;
+
+    // Barcha view-* bloklarni yashiramiz
+    document.querySelectorAll('[id^="view-"]').forEach(v => {
+        v.classList.add('hidden');
+        v.style.display = 'none';
     });
-    const target = document.getElementById('tab-' + tabId);
-    if (target) {
-        target.classList.add('active');
-        target.style.display = 'block';
+
+    // Tanlangan view ni ochamiz
+    const activeView = document.getElementById(resolvedId);
+    if (activeView) {
+        activeView.classList.remove('hidden');
+        activeView.style.display = 'block';
     }
 
     const uNav = document.getElementById('userBottomNav');
     const aNav = document.getElementById('adminBottomNav');
 
-    if (tabId === 'admin') {
+    if (resolvedId === 'view-admin') {
         if (uNav) uNav.classList.add('hidden');
         if (aNav) aNav.classList.remove('hidden');
-        // Agar admin panelda login oynasi bo'lsa yoki parolsiz kirish kerak bo'lsa:
-        const admLock = document.getElementById('adminLoginBox');
-        const admDash = document.getElementById('adminDashboard');
-        if (typeof activeAdminPass !== 'undefined' && activeAdminPass && admLock && admDash) {
-            admLock.classList.add('hidden');
-            admDash.classList.remove('hidden');
-        }
         window.switchAdminTab('stats', document.querySelector('#adminBottomNav .admin-nav-item'));
     } else {
         if (aNav) aNav.classList.add('hidden');
@@ -1507,7 +1527,7 @@ window.switchTab = function(tabId, el) {
         if (el) {
             el.classList.add('active');
         } else {
-            const match = document.querySelector('#userBottomNav .nav-item[data-tab="' + tabId + '"]');
+            const match = document.querySelector('#userBottomNav .nav-item[data-view="' + resolvedId + '"]');
             if (match) match.classList.add('active');
         }
     }
@@ -1532,22 +1552,23 @@ window.switchAdminTab = function(sec, el) {
 };
 
 window.exitAdminToUser = function() {
-    const aNav = document.getElementById('adminBottomNav');
-    const uNav = document.getElementById('userBottomNav');
-    if (aNav) aNav.classList.add('hidden');
-    if (uNav) uNav.classList.remove('hidden');
-    window.switchTab('quiz', document.querySelector('#userBottomNav .nav-item[data-tab="quiz"]'));
+    window.switchTab('view-quiz', document.querySelector('#userBottomNav .nav-item[data-view="view-quiz"]'));
 };
 
 </script>
 
+    
+
+    
+
+
     <nav class="bottom-nav" id="userBottomNav" style="z-index:9990; position:fixed; bottom:10px; left:12px; right:12px;">
-        <div class="nav-item active" data-tab="quiz" onclick="switchTab('quiz', this)"><span class="nav-icon">🧠</span><span>IQ Test</span></div>
-        <div class="nav-item" data-tab="pay" onclick="switchTab('pay', this)"><span class="nav-icon">💳</span><span>IQ Pay</span></div>
-        <div class="nav-item" data-tab="ref" onclick="switchTab('ref', this)"><span class="nav-icon">🎁</span><span>Referal</span></div>
-        <div class="nav-item" data-tab="profile" onclick="switchTab('profile', this)"><span class="nav-icon">👤</span><span>Profil</span></div>
-        <div class="nav-item" data-tab="settings" onclick="switchTab('settings', this)"><span class="nav-icon">⚙️</span><span>Sozlama</span></div>
-        <div class="nav-item hidden" id="navAdminBtn" data-tab="admin" onclick="switchTab('admin', this)"><span class="nav-icon">👑</span><span>Admin</span></div>
+        <div class="nav-item active" data-view="view-quiz" onclick="switchTab('view-quiz', this)"><span class="nav-icon">🧠</span><span>IQ Test</span></div>
+        <div class="nav-item" data-view="view-card" onclick="switchTab('view-card', this)"><span class="nav-icon">💳</span><span>IQ Pay</span></div>
+        <div class="nav-item" data-view="view-referral" onclick="switchTab('view-referral', this)"><span class="nav-icon">🎁</span><span>Referal</span></div>
+        <div class="nav-item" data-view="view-profile" onclick="switchTab('view-profile', this)"><span class="nav-icon">👤</span><span>Profil</span></div>
+        <div class="nav-item" data-view="view-settings" onclick="switchTab('view-settings', this)"><span class="nav-icon">⚙️</span><span>Sozlama</span></div>
+        <div class="nav-item hidden" id="navAdminBtn" data-view="view-admin" onclick="switchTab('view-admin', this)"><span class="nav-icon">👑</span><span>Admin</span></div>
     </nav>
 
     <nav class="bottom-nav hidden" id="adminBottomNav" style="z-index:9991; position:fixed; bottom:10px; left:12px; right:12px; overflow-x:auto; justify-content:flex-start; gap:4px; padding:6px 8px;">
