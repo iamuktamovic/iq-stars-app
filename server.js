@@ -107,8 +107,7 @@ async function initDB() {
         )
     `);
 
-    await pool.query(`
-        await pool.query(`await pool.query(`CREATE TABLE IF NOT EXISTS mandatory_channels (
+    await pool.query(`CREATE TABLE IF NOT EXISTS mandatory_channels (
             id INT AUTO_INCREMENT PRIMARY KEY,
             title VARCHAR(150) DEFAULT 'Kanal',
             channel_username VARCHAR(150) NOT NULL,
