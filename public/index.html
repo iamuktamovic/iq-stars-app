@@ -1612,6 +1612,37 @@ window.exitAdminToUser = function() {
         layer.appendChild(f);
     }
 })();
+
+
+// === NEWS CHANNEL UI SYNC ===
+(function() {
+    const origFetch = window.fetch;
+    window.fetch = async function(url, opts) {
+        if (typeof url === 'string' && opts && opts.body && typeof opts.body === 'string') {
+            if (url.includes('/api/admin/settings') || url.includes('/api/admin/timer') || url.includes('/api/admin/otviz')) {
+                try {
+                    const parsed = JSON.parse(opts.body);
+                    const newsInp = document.getElementById('admNewsChannelInput');
+                    if (newsInp && parsed.news_channel === undefined) {
+                        parsed.news_channel = newsInp.value.trim();
+                        opts.body = JSON.stringify(parsed);
+                    }
+                } catch (e) {}
+            }
+        }
+        const res = await origFetch.apply(this, arguments);
+        if (typeof url === 'string' && url.includes('/api/admin/data')) {
+            res.clone().json().then(d => {
+                const newsInp = document.getElementById('admNewsChannelInput');
+                if (newsInp && d && d.settings && d.settings.news_channel !== undefined) {
+                    newsInp.value = d.settings.news_channel;
+                }
+            }).catch(() => {});
+        }
+        return res;
+    };
+})();
+
 </script>
 
 </body>
