@@ -679,26 +679,9 @@
 </div>
 
 
-    <nav class="bottom-nav" id="userBottomNav">
-        <div class="nav-item active" onclick="switchTab('quiz', this)"><span class="nav-icon">🧠</span><span>IQ Test</span></div>
-        <div class="nav-item" onclick="switchTab('pay', this)"><span class="nav-icon">💳</span><span>IQ Pay</span></div>
-        <div class="nav-item" onclick="switchTab('ref', this)"><span class="nav-icon">🎁</span><span>Referal</span></div>
-        <div class="nav-item" onclick="switchTab('profile', this)"><span class="nav-icon">👤</span><span>Profil</span></div>
-        <div class="nav-item" onclick="switchTab('settings', this)"><span class="nav-icon">⚙️</span><span>Sozlama</span></div>
-        <div class="nav-item hidden" id="navAdminBtn" onclick="switchTab('admin', this)"><span class="nav-icon">👑</span><span>Admin</span></div>
-    </nav>
+    
 
-    <nav class="bottom-nav hidden" id="adminBottomNav" style="overflow-x:auto; justify-content:flex-start; gap:4px; padding:6px 8px;">
-        <div class="nav-item admin-nav-item active" style="min-width:62px;" onclick="switchAdminTab('stats', this)"><span class="nav-icon">📊</span><span>Statistika</span></div>
-        <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('users', this)"><span class="nav-icon">👥</span><span>Userlar</span></div>
-        <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('channels', this)"><span class="nav-icon">📢</span><span>Kanallar</span></div>
-        <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('timer', this)"><span class="nav-icon">⏱</span><span>Taymer</span></div>
-        <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('promos', this)"><span class="nav-icon">🎟</span><span>Promo</span></div>
-        <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('questions', this)"><span class="nav-icon">❓</span><span>Savollar</span></div>
-        <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('withdraws', this)"><span class="nav-icon">💸</span><span>Yechish</span></div>
-        <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('settings', this)"><span class="nav-icon">⚙️</span><span>Sozlama</span></div>
-        <div class="nav-item" style="min-width:58px; color:#f87171;" onclick="exitAdminToUser()"><span class="nav-icon">🚪</span><span>Chiqish</span></div>
-    </nav>
+    
 
 <script>
 const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
@@ -1489,7 +1472,96 @@ async function deleteAdminPromo(id) {
 function exitAdmin() { activeAdminPass = ''; initApp(); switchView('settings'); }
 
 initApp();
+
+
+// === UNIVERSAL NAVIGATION OVERRIDE ===
+window.switchTab = function(tabId, el) {
+    document.querySelectorAll('.section').forEach(s => {
+        s.classList.remove('active');
+        s.style.display = 'none';
+    });
+    const target = document.getElementById('tab-' + tabId);
+    if (target) {
+        target.classList.add('active');
+        target.style.display = 'block';
+    }
+
+    const uNav = document.getElementById('userBottomNav');
+    const aNav = document.getElementById('adminBottomNav');
+
+    if (tabId === 'admin') {
+        if (uNav) uNav.classList.add('hidden');
+        if (aNav) aNav.classList.remove('hidden');
+        // Agar admin panelda login oynasi bo'lsa yoki parolsiz kirish kerak bo'lsa:
+        const admLock = document.getElementById('adminLoginBox');
+        const admDash = document.getElementById('adminDashboard');
+        if (typeof activeAdminPass !== 'undefined' && activeAdminPass && admLock && admDash) {
+            admLock.classList.add('hidden');
+            admDash.classList.remove('hidden');
+        }
+        window.switchAdminTab('stats', document.querySelector('#adminBottomNav .admin-nav-item'));
+    } else {
+        if (aNav) aNav.classList.add('hidden');
+        if (uNav) uNav.classList.remove('hidden');
+        document.querySelectorAll('#userBottomNav .nav-item').forEach(n => n.classList.remove('active'));
+        if (el) {
+            el.classList.add('active');
+        } else {
+            const match = document.querySelector('#userBottomNav .nav-item[data-tab="' + tabId + '"]');
+            if (match) match.classList.add('active');
+        }
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+};
+
+window.switchAdminTab = function(sec, el) {
+    document.querySelectorAll('[id^="admin-sec-"]').forEach(box => {
+        box.classList.add('hidden');
+        box.style.display = 'none';
+    });
+    const activeBox = document.getElementById('admin-sec-' + sec);
+    if (activeBox) {
+        activeBox.classList.remove('hidden');
+        activeBox.style.display = 'block';
+    }
+    document.querySelectorAll('.admin-nav-item').forEach(b => b.classList.remove('active'));
+    if (el) el.classList.add('active');
+
+    if (sec === 'promos' && typeof loadAdminPromos === 'function') loadAdminPromos();
+    if (sec === 'channels' && typeof renderAdminChannels === 'function') renderAdminChannels();
+};
+
+window.exitAdminToUser = function() {
+    const aNav = document.getElementById('adminBottomNav');
+    const uNav = document.getElementById('userBottomNav');
+    if (aNav) aNav.classList.add('hidden');
+    if (uNav) uNav.classList.remove('hidden');
+    window.switchTab('quiz', document.querySelector('#userBottomNav .nav-item[data-tab="quiz"]'));
+};
+
 </script>
+
+    <nav class="bottom-nav" id="userBottomNav" style="z-index:9990; position:fixed; bottom:10px; left:12px; right:12px;">
+        <div class="nav-item active" data-tab="quiz" onclick="switchTab('quiz', this)"><span class="nav-icon">🧠</span><span>IQ Test</span></div>
+        <div class="nav-item" data-tab="pay" onclick="switchTab('pay', this)"><span class="nav-icon">💳</span><span>IQ Pay</span></div>
+        <div class="nav-item" data-tab="ref" onclick="switchTab('ref', this)"><span class="nav-icon">🎁</span><span>Referal</span></div>
+        <div class="nav-item" data-tab="profile" onclick="switchTab('profile', this)"><span class="nav-icon">👤</span><span>Profil</span></div>
+        <div class="nav-item" data-tab="settings" onclick="switchTab('settings', this)"><span class="nav-icon">⚙️</span><span>Sozlama</span></div>
+        <div class="nav-item hidden" id="navAdminBtn" data-tab="admin" onclick="switchTab('admin', this)"><span class="nav-icon">👑</span><span>Admin</span></div>
+    </nav>
+
+    <nav class="bottom-nav hidden" id="adminBottomNav" style="z-index:9991; position:fixed; bottom:10px; left:12px; right:12px; overflow-x:auto; justify-content:flex-start; gap:4px; padding:6px 8px;">
+        <div class="nav-item admin-nav-item active" style="min-width:62px;" onclick="switchAdminTab('stats', this)"><span class="nav-icon">📊</span><span>Statistika</span></div>
+        <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('users', this)"><span class="nav-icon">👥</span><span>Userlar</span></div>
+        <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('channels', this)"><span class="nav-icon">📢</span><span>Kanallar</span></div>
+        <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('timer', this)"><span class="nav-icon">⏱</span><span>Taymer</span></div>
+        <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('promos', this)"><span class="nav-icon">🎟</span><span>Promo</span></div>
+        <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('questions', this)"><span class="nav-icon">❓</span><span>Savollar</span></div>
+        <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('withdraws', this)"><span class="nav-icon">💸</span><span>Yechish</span></div>
+        <div class="nav-item admin-nav-item" style="min-width:62px;" onclick="switchAdminTab('settings', this)"><span class="nav-icon">⚙️</span><span>Sozlama</span></div>
+        <div class="nav-item" style="min-width:58px; color:#f87171;" onclick="exitAdminToUser()"><span class="nav-icon">🚪</span><span>Chiqish</span></div>
+    </nav>
+
 </body>
 </html>
     
