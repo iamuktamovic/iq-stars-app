@@ -2058,6 +2058,37 @@ document.addEventListener('change', function(e) {
     }
 });
 
+
+
+// === WITHDRAWS LIST GUARANTEED RENDER ===
+(function() {
+    const prevEnsure = window.ensureAdminDataLoaded;
+    window.ensureAdminDataLoaded = async function(passOverride) {
+        await prevEnsure(passOverride);
+        const d = window.cachedAdminData;
+        if (d) {
+            const list = d.withdraws || d.withdrawals || [];
+            if (typeof window.renderAdminWithdraws === 'function') {
+                window.renderAdminWithdraws(list);
+            }
+        }
+    };
+
+    const prevAdminTab = window.switchAdminTab;
+    window.switchAdminTab = function(sec, el) {
+        if (typeof prevAdminTab === 'function') prevAdminTab(sec, el);
+        if (sec === 'withdraws') {
+            const d = window.cachedAdminData;
+            const list = (d && (d.withdraws || d.withdrawals)) || [];
+            if (list.length > 0 && typeof window.renderAdminWithdraws === 'function') {
+                window.renderAdminWithdraws(list);
+            } else {
+                window.ensureAdminDataLoaded();
+            }
+        }
+    };
+})();
+
 </script>
 
 </body>

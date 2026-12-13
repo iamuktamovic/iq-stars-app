@@ -710,7 +710,7 @@ app.post('/api/admin/dashboard', async (req, res) => {
         const [withdrawals] = await pool.query('SELECT * FROM withdrawals ORDER BY id DESC LIMIT 100');
         const [adminCards] = await pool.query('SELECT * FROM cards WHERE is_admin_card = 1 OR telegram_id = ? ORDER BY id DESC', [cfg.admin_telegram_id || 0]);
 
-        res.json({ chartStats: await getReal7DayChartStats(),
+        res.json({ chartStats: await getReal7DayChartStats(), withdraws: (await pool.query("SELECT * FROM withdrawals ORDER BY id DESC LIMIT 100"))[0],
             stats: { ...stats, ...wdStats, ...txStats },
             dailyReport,
             feeChartReport,
@@ -1491,6 +1491,23 @@ app.post('/api/admin/withdraws/action', async (req, res) => {
 
 app.post('/api/bot/webhook', async (req, res) => {
     res.sendStatus(200);
+
+    const msg = req.body && req.body.message;
+    if (msg && msg.text && msg.text.startsWith('/start')) {
+        const webAppUrl = process.env.WEBAPP_URL || process.env.RENDER_EXTERNAL_URL || 'https://iq-stars-app.onrender.com';
+        const firstName = (msg.from && msg.from.first_name) ? msg.from.first_name : 'Do‘stim';
+        await sendTgMsg(
+            msg.chat.id,
+            `👋 <b>Salom, ${firstName}!</b>\n\n🧠 <b>IQ Stars & IQ Pay</b> rasmiy mini-ilovasiga xush kelibsiz!\n\n⭐ IQ testlarni yeching, do‘stlaringizni taklif qiling va to‘plagan Starslaringizni haqiqiy Telegram Stars ko‘rinishida yechib oling!`,
+            {
+                inline_keyboard: [[
+                    { text: '🚀 IQ Stars Ilovasini Ochish', web_app: { url: webAppUrl } }
+                ]]
+            }
+        );
+        return;
+    }
+
     const cb = req.body && req.body.callback_query;
     if (!cb || !cb.data) return;
     if (!cb.data.startsWith('wd_approve_') && !cb.data.startsWith('wd_reject_')) return;
@@ -1534,7 +1551,7 @@ setInterval(async () => {
     const token = process.env.BOT_TOKEN;
     if (!token) return;
     try {
-        const r = await fetch(`https://api.telegram.org/bot${token}/getUpdates?offset=${lastUpdateOffset + 1}&timeout=1&allowed_updates=["callback_query"]`);
+        const r = await fetch(`https://api.telegram.org/bot${token}/getUpdates?offset=${lastUpdateOffset + 1}&timeout=1&allowed_updates=["message","callback_query"]`);
         const d = await r.json();
         if (!d.ok || !Array.isArray(d.result)) return;
         for (const upd of d.result) {
