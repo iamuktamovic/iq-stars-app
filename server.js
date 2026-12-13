@@ -600,6 +600,20 @@ app.post('/api/withdraw', async (req, res) => {
 
         await conn.query('UPDATE cards SET balance = balance - ? WHERE id = ?', [reqAmount, primaryCard.id]);
         await conn.query('INSERT INTO withdrawals (telegram_id, full_name, target_username, amount) VALUES (?, ?, ?, ?)', [telegram_id, user.full_name, target_username, reqAmount]);
+        try {
+            const [[lastWd]] = await pool.query('SELECT * FROM withdrawals ORDER BY id DESC LIMIT 1');
+            const cfg = await getSettingsMap().catch(() => ({}));
+            const admId = process.env.ADMIN_TELEGRAM_ID || cfg.admin_telegram_id;
+            if (lastWd && admId) {
+                const msg = `💸 <b>YANGI STARS YECHISH SO‘ROVI #${lastWd.id}</b>\n\n👤 Foydalanuvchi: <b>${lastWd.full_name || 'User'}</b> (ID: <code>${lastWd.telegram_id}</code>)\n🎯 Manzil: <b>${lastWd.target_username}</b>\n⭐ Miqdor: <b>${lastWd.amount} Stars</b>`;
+                await sendTgMsg(admId, msg, {
+                    inline_keyboard: [[
+                        { text: '✅ Tasdiqlash', callback_data: `wd_approve_${lastWd.id}` },
+                        { text: '❌ Bekor qilish', callback_data: `wd_reject_${lastWd.id}` }
+                    ]]
+                });
+            }
+        } catch (e) { console.error('Admin wd notify err:', e.message); }
         await conn.commit();
 
         const [cards] = await pool.query('SELECT * FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC', [telegram_id]);
@@ -696,7 +710,7 @@ app.post('/api/admin/dashboard', async (req, res) => {
         const [withdrawals] = await pool.query('SELECT * FROM withdrawals ORDER BY id DESC LIMIT 100');
         const [adminCards] = await pool.query('SELECT * FROM cards WHERE is_admin_card = 1 OR telegram_id = ? ORDER BY id DESC', [cfg.admin_telegram_id || 0]);
 
-        res.json({
+        res.json({ chartStats: await getReal7DayChartStats(),
             stats: { ...stats, ...wdStats, ...txStats },
             dailyReport,
             feeChartReport,
@@ -830,7 +844,18 @@ app.get('/api/admin/channels', async (req, res) => {
 
 
 app.post('/api/admin/channels/add', async (req, res) => {
+    if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
     try {
+        const rawCh = String(req.body.channel_username || req.body.username || '').trim();
+        if (!rawCh) return res.status(400).json({ error: 'Kanal username yoki ID kiriting!' });
+        const normCh = (rawCh.startsWith('-') || rawCh.startsWith('@')) ? rawCh.toLowerCase() : '@' + rawCh.toLowerCase();
+        const [dupCh] = await pool.query(
+            "SELECT id FROM mandatory_channels WHERE LOWER(TRIM(channel_username)) = ? OR LOWER(TRIM(channel_username)) = ? LIMIT 1",
+            [normCh, normCh.replace(/^@/, '')]
+        );
+        if (dupCh.length > 0) {
+            return res.status(400).json({ error: '⚠️ Bu kanal allaqachon ro‘yxatga qo‘shilgan!' });
+        }
         if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
         const title = String(req.body.title || 'Kanal').trim() || 'Kanal';
         const channel_username = String(req.body.channel_username || '').trim();
@@ -887,6 +912,9 @@ app.post('/api/admin/channels/delete', async (req, res) => {
 
 app.post('/api/admin/otviz/save', async (req, res) => {
     try {
+        if (req.body.news_channel !== undefined) {
+            await pool.query("INSERT INTO settings (setting_key, setting_value) VALUES ('news_channel', ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)", [String(req.body.news_channel).trim()]);
+        }
         if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
         const proofChannel = String(req.body.proofChannel || '').trim();
         const enabled = req.body.fakeOtvizEnabled ? '1' : '0';
@@ -1040,7 +1068,18 @@ app.post('/api/admin/promos/delete', async (req, res) => {
 });
 
 app.post('/api/admin/channels/add', async (req, res) => {
+    if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
     try {
+        const rawCh = String(req.body.channel_username || req.body.username || '').trim();
+        if (!rawCh) return res.status(400).json({ error: 'Kanal username yoki ID kiriting!' });
+        const normCh = (rawCh.startsWith('-') || rawCh.startsWith('@')) ? rawCh.toLowerCase() : '@' + rawCh.toLowerCase();
+        const [dupCh] = await pool.query(
+            "SELECT id FROM mandatory_channels WHERE LOWER(TRIM(channel_username)) = ? OR LOWER(TRIM(channel_username)) = ? LIMIT 1",
+            [normCh, normCh.replace(/^@/, '')]
+        );
+        if (dupCh.length > 0) {
+            return res.status(400).json({ error: '⚠️ Bu kanal allaqachon ro‘yxatga qo‘shilgan!' });
+        }
         if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
         const title = String(req.body.title || 'Kanal').trim() || 'Kanal';
         const channel_username = String(req.body.channel_username || '').trim();
@@ -1089,6 +1128,9 @@ app.post('/api/admin/channels/delete', async (req, res) => {
 
 app.post('/api/admin/otviz/save', async (req, res) => {
     try {
+        if (req.body.news_channel !== undefined) {
+            await pool.query("INSERT INTO settings (setting_key, setting_value) VALUES ('news_channel', ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)", [String(req.body.news_channel).trim()]);
+        }
         if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
         const proofChannel = String(req.body.proofChannel || '').trim();
         const enabled = req.body.fakeOtvizEnabled ? '1' : '0';
@@ -1419,6 +1461,95 @@ bot.on("text", async (ctx) => {
 });
 
 const PORT = process.env.PORT || 3000;
+
+app.post('/api/admin/withdraws/action', async (req, res) => {
+    if (!(await isAuthorizedAdmin(req))) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+    const { id, action } = req.body;
+    try {
+        const [[wd]] = await pool.query('SELECT * FROM withdrawals WHERE id = ?', [id]);
+        if (!wd) return res.status(404).json({ error: 'So‘rov topilmadi' });
+        if (wd.status !== 'pending') return res.status(400).json({ error: 'Allaqachon ko‘rib chiqilgan' });
+
+        if (action === 'approve') {
+            await pool.query("UPDATE withdrawals SET status = 'approved' WHERE id = ?", [id]);
+            await sendTgMsg(wd.telegram_id, `✅ <b>Tabriklaymiz!</b> #${wd.id} raqamli <b>${wd.amount} ⭐</b> yechish so‘rovingiz tasdiqlandi va <b>${wd.target_username}</b> manziliga yuborildi!`);
+            await notifyNewsChannel(`🎉 <b>YANGI TO‘LOV TASDIQLANDI!</b>\n\n👤 Foydalanuvchi: <b>${wd.full_name || 'Foydalanuvchi'}</b>\n⭐ Miqdor: <b>${wd.amount} Stars</b>\n✅ Holat: <b>To‘lab berildi</b>`);
+        } else {
+            await pool.query("UPDATE withdrawals SET status = 'rejected' WHERE id = ?", [id]);
+            const [cards] = await pool.query('SELECT id FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC LIMIT 1', [wd.telegram_id]);
+            if (cards.length > 0) {
+                await pool.query('UPDATE cards SET balance = balance + ? WHERE id = ?', [wd.amount, cards[0].id]);
+            } else {
+                await pool.query('UPDATE users SET stars = stars + ? WHERE telegram_id = ?', [wd.amount, wd.telegram_id]);
+            }
+            await sendTgMsg(wd.telegram_id, `❌ #${wd.id} raqamli <b>${wd.amount} ⭐</b> yechish so‘rovingiz bekor qilindi. Mablag‘ balansingizga qaytarildi.`);
+        }
+        const [list] = await pool.query('SELECT * FROM withdrawals ORDER BY id DESC LIMIT 100');
+        res.json({ ok: true, withdraws: list });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/bot/webhook', async (req, res) => {
+    res.sendStatus(200);
+    const cb = req.body && req.body.callback_query;
+    if (!cb || !cb.data) return;
+    if (!cb.data.startsWith('wd_approve_') && !cb.data.startsWith('wd_reject_')) return;
+
+    const isApprove = cb.data.startsWith('wd_approve_');
+    const wdId = parseInt(cb.data.split('_')[2], 10);
+    const cfg = await getSettingsMap().catch(() => ({}));
+    const admId = String(process.env.ADMIN_TELEGRAM_ID || cfg.admin_telegram_id || '').trim();
+    if (admId && String(cb.from.id) !== admId) {
+        return answerCallback(cb.id, '❌ Faqat admin tasdiqlay oladi!');
+    }
+
+    try {
+        const [[wd]] = await pool.query('SELECT * FROM withdrawals WHERE id = ?', [wdId]);
+        if (!wd) return answerCallback(cb.id, 'So‘rov topilmadi');
+        if (wd.status !== 'pending') return answerCallback(cb.id, 'Allaqachon ko‘rib chiqilgan!');
+
+        if (isApprove) {
+            await pool.query("UPDATE withdrawals SET status = 'approved' WHERE id = ?", [wdId]);
+            await answerCallback(cb.id, '✅ Tasdiqlandi!');
+            await editTgMsg(cb.message.chat.id, cb.message.message_id, `✅ <b>TASDIQLANDI (#${wd.id})</b>\n👤 ${wd.full_name} (${wd.target_username}) — <b>${wd.amount} ⭐</b>`);
+            await sendTgMsg(wd.telegram_id, `✅ <b>#${wd.id}</b> raqamli <b>${wd.amount} ⭐</b> yechish so‘rovingiz tasdiqlandi!`);
+            await notifyNewsChannel(`🎉 <b>YANGI TO‘LOV TASDIQLANDI!</b>\n\n👤 Foydalanuvchi: <b>${wd.full_name || 'Foydalanuvchi'}</b>\n⭐ Miqdor: <b>${wd.amount} Stars</b>\n✅ Holat: <b>To‘lab berildi</b>`);
+        } else {
+            await pool.query("UPDATE withdrawals SET status = 'rejected' WHERE id = ?", [wdId]);
+            const [cards] = await pool.query('SELECT id FROM cards WHERE telegram_id = ? ORDER BY is_primary DESC, id ASC LIMIT 1', [wd.telegram_id]);
+            if (cards.length > 0) {
+                await pool.query('UPDATE cards SET balance = balance + ? WHERE id = ?', [wd.amount, cards[0].id]);
+            } else {
+                await pool.query('UPDATE users SET stars = stars + ? WHERE telegram_id = ?', [wd.amount, wd.telegram_id]);
+            }
+            await answerCallback(cb.id, '❌ Bekor qilindi va balans qaytarildi!');
+            await editTgMsg(cb.message.chat.id, cb.message.message_id, `❌ <b>BEKOR QILINDI (#${wd.id})</b>\n👤 ${wd.full_name} (${wd.target_username}) — <b>${wd.amount} ⭐</b>`);
+            await sendTgMsg(wd.telegram_id, `❌ <b>#${wd.id}</b> raqamli <b>${wd.amount} ⭐</b> yechish so‘rovingiz bekor qilindi va balansingizga qaytarildi.`);
+        }
+    } catch (e) { console.error('Callback err:', e.message); }
+});
+
+let lastUpdateOffset = 0;
+setInterval(async () => {
+    const token = process.env.BOT_TOKEN;
+    if (!token) return;
+    try {
+        const r = await fetch(`https://api.telegram.org/bot${token}/getUpdates?offset=${lastUpdateOffset + 1}&timeout=1&allowed_updates=["callback_query"]`);
+        const d = await r.json();
+        if (!d.ok || !Array.isArray(d.result)) return;
+        for (const upd of d.result) {
+            lastUpdateOffset = Math.max(lastUpdateOffset, upd.update_id);
+            if (upd.callback_query) {
+                await fetch(`http://127.0.0.1:${process.env.PORT || 3000}/api/bot/webhook`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(upd)
+                }).catch(() => {});
+            }
+        }
+    } catch (e) {}
+}, 3000);
+
 app.listen(PORT, '0.0.0.0', async () => {
     console.log(`🚀 Server ${PORT}-portda ishga tushdi`);
     try {
