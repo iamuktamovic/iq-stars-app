@@ -1674,6 +1674,152 @@ window.exitAdminToUser = function() {
     };
 })();
 
+
+
+// === 1. FOYDALANUVCHI PROMO KODNI FAOLLASHTIRISH ===
+window.redeemUserPromo = async function() {
+    const inp = document.getElementById('userPromoInput');
+    if (!inp) return;
+    const code = inp.value.trim().toUpperCase();
+    if (!code) return showToast('⚠️ Promo kodni kiriting!');
+
+    const tgId = (typeof currentUser !== 'undefined' && currentUser && currentUser.telegram_id)
+        || (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initDataUnsafe && window.Telegram.WebApp.initDataUnsafe.user && window.Telegram.WebApp.initDataUnsafe.user.id);
+
+    if (!tgId) return showToast('❌ Telegram ID aniqlanmadi');
+
+    try {
+        const r = await api('/api/promo/redeem', { telegram_id: String(tgId), code });
+        inp.value = '';
+        showToast(`🎉 +${r.reward} ⭐ bonus ${r.target === 'card' ? 'Asosiy kartangizga' : 'hisobingizga'} qo‘shildi!`);
+        if (typeof loadInitialData === 'function') await loadInitialData();
+        else if (typeof initApp === 'function') await initApp();
+    } catch (e) {
+        showToast(e.message || '❌ Xatolik yuz berdi');
+    }
+};
+
+// === 2. TAYMER VA KANALLAR JORIY HOLATINI KO'RSATISH ===
+window.syncAdminInputsFromSettings = function(cfg) {
+    if (!cfg || typeof cfg !== 'object') return;
+    const otvCh = document.getElementById('admOtvizChannelInput');
+    if (otvCh && cfg.otviz_channel !== undefined) otvCh.value = cfg.otviz_channel;
+
+    const newsCh = document.getElementById('admNewsChannelInput');
+    if (newsCh && cfg.news_channel !== undefined) newsCh.value = cfg.news_channel;
+
+    const otvInt = document.getElementById('admOtvizIntervalInput') || document.querySelector('#admin-sec-timer input[type="number"]');
+    if (otvInt && cfg.otviz_interval !== undefined) otvInt.value = cfg.otviz_interval;
+
+    const otvToggle = document.getElementById('admOtvizEnabledToggle') || document.querySelector('#admin-sec-timer input[type="checkbox"]');
+    if (otvToggle && cfg.otviz_enabled !== undefined) {
+        otvToggle.checked = (cfg.otviz_enabled === '1' || cfg.otviz_enabled === 'true' || cfg.otviz_enabled === true);
+    }
+
+    const subToggle = document.getElementById('admSubEnabledToggle') || document.querySelector('#admin-sec-channels input[type="checkbox"]');
+    if (subToggle && cfg.sub_enabled !== undefined) {
+        subToggle.checked = (cfg.sub_enabled === '1' || cfg.sub_enabled === 'true' || cfg.sub_enabled === true);
+    }
+
+    const timerSec = document.getElementById('admin-sec-timer');
+    if (timerSec) {
+        let banner = document.getElementById('liveTimerStatusBanner');
+        if (!banner) {
+            banner = document.createElement('div');
+            banner.id = 'liveTimerStatusBanner';
+            banner.className = 'glass-panel';
+            banner.style.cssText = 'margin-bottom:12px; padding:12px; border:1px solid rgba(56,189,248,0.35); background:rgba(15,23,42,0.6); font-size:13px; line-height:1.65;';
+            timerSec.prepend(banner);
+        }
+        const isOn = (cfg.otviz_enabled === '1' || cfg.otviz_enabled === 'true');
+        banner.innerHTML = `
+            <div style="font-weight:700; color:#38bdf8; margin-bottom:4px;">📡 Hozirgi Taymer va Kanallar Holati:</div>
+            <div>• Avto-Otviz holati: ${isOn ? '<b style="color:#4ade80;">🟢 YOQILGAN</b>' : '<b style="color:#f87171;">🔴 O‘CHIRILGAN</b>'}</div>
+            <div>• Otviz kanali: <b>${cfg.otviz_channel || 'Kiritilmagan'}</b></div>
+            <div>• Yuborish oralig‘i: <b>${cfg.otviz_interval || '30'} daqiqa</b></div>
+            <div>• Bonus & To‘lovlar kanali: <b>${cfg.news_channel || 'Kiritilmagan'}</b></div>
+        `;
+    }
+};
+
+// === 3. ADMIN PANELNI AVTOMATIK YUKLASH (0 BO'LIB QOLMASLIGI UCHUN) ===
+window.ensureAdminDataLoaded = async function(passOverride) {
+    try {
+        const payload = {};
+        if (passOverride) payload.password = passOverride;
+        else if (typeof activeAdminPass !== 'undefined' && activeAdminPass) payload.password = activeAdminPass;
+
+        const d = await api('/api/admin/data', payload);
+        if (!d) return;
+        window.cachedAdminData = d;
+
+        const admLock = document.getElementById('adminLoginBox');
+        const admDash = document.getElementById('adminDashboard');
+        if (admLock) admLock.classList.add('hidden');
+        if (admDash) { admDash.classList.remove('hidden'); admDash.style.display = 'block'; }
+
+        if (typeof renderAdminDashboard === 'function') {
+            renderAdminDashboard(d);
+        } else if (typeof applyAdminData === 'function') {
+            applyAdminData(d);
+        }
+        if (d.settings) window.syncAdminInputsFromSettings(d.settings);
+        if (d.withdraws && typeof renderAdminWithdraws === 'function') renderAdminWithdraws(d.withdraws);
+        if (d.channels && typeof renderAdminChannels === 'function') renderAdminChannels(d.channels);
+        if (d.promos && typeof renderAdminPromos === 'function') renderAdminPromos(d.promos);
+    } catch (e) {
+        console.warn('Admin load:', e.message);
+    }
+};
+
+// Parol bilan (admin123) kirish tugmasini ham view-admin ga bog'laymiz
+const oldLoginAdmin = window.loginAdmin;
+window.loginAdmin = async function() {
+    const passInp = document.getElementById('adminPassInput') || document.querySelector('#view-admin input[type="password"]');
+    const passVal = passInp ? passInp.value.trim() : '';
+    if (typeof oldLoginAdmin === 'function') {
+        try { await oldLoginAdmin(); } catch (e) {}
+    }
+    await window.ensureAdminDataLoaded(passVal);
+    window.switchTab('view-admin', document.getElementById('navAdminBtn'));
+};
+
+// Admin oynasiga o'tilganda ma'lumotlarni avtomatik yuklash
+const prevSwitchTab = window.switchTab;
+window.switchTab = function(targetId, el) {
+    const res = prevSwitchTab(targetId, el);
+    if (targetId === 'view-admin' || targetId === 'admin') {
+        window.ensureAdminDataLoaded();
+    }
+    return res;
+};
+
+// Fetch interceptor: settings saqlanganda admNewsChannelInput ni ham qo'shib yuborish
+(function() {
+    const origFetch = window.fetch;
+    window.fetch = async function(url, opts) {
+        if (typeof url === 'string' && opts && opts.body && typeof opts.body === 'string') {
+            if (url.includes('/api/admin/settings') || url.includes('/api/admin/timer') || url.includes('/api/admin/otviz')) {
+                try {
+                    const parsed = JSON.parse(opts.body);
+                    const newsInp = document.getElementById('admNewsChannelInput');
+                    if (newsInp && parsed.news_channel === undefined) {
+                        parsed.news_channel = newsInp.value.trim();
+                        opts.body = JSON.stringify(parsed);
+                    }
+                } catch (e) {}
+            }
+        }
+        const res = await origFetch.apply(this, arguments);
+        if (typeof url === 'string' && (url.includes('/api/admin/data') || url.includes('/api/admin/timer') || url.includes('/api/admin/otviz') || url.includes('/api/admin/settings'))) {
+            res.clone().json().then(d => {
+                if (d && d.settings) window.syncAdminInputsFromSettings(d.settings);
+            }).catch(() => {});
+        }
+        return res;
+    };
+})();
+
 </script>
 
 </body>
