@@ -615,6 +615,46 @@ app.post('/api/withdraw', async (req, res) => {
 
 // ==================== ADMIN API ====================
 
+
+async function getReal7DayChartStats() {
+    const labels = [];
+    const usersSeries = [];
+    const volumeSeries = [];
+    const feeSeries = [];
+    const dayNames = ['Yak', 'Dush', 'Sesh', 'Chor', 'Pay', 'Jum', 'Shan'];
+
+    for (let i = 6; i >= 0; i--) {
+        const d = new Date();
+        d.setDate(d.getDate() - i);
+        const yyyy = d.getFullYear();
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const dd = String(d.getDate()).padStart(2, '0');
+        const dateStr = `${yyyy}-${mm}-${dd}`;
+        labels.push(dayNames[d.getDay()]);
+
+        try {
+            const [[uRow]] = await pool.query(
+                "SELECT COUNT(*) AS cnt FROM users WHERE DATE(created_at) = ?",
+                [dateStr]
+            );
+            usersSeries.push(Number((uRow && uRow.cnt) || 0));
+        } catch (e) { usersSeries.push(0); }
+
+        try {
+            const [[tRow]] = await pool.query(
+                "SELECT COALESCE(SUM(amount), 0) AS vol, COALESCE(SUM(fee), 0) AS fees FROM transfers WHERE DATE(created_at) = ?",
+                [dateStr]
+            );
+            volumeSeries.push(Number((tRow && tRow.vol) || 0));
+            feeSeries.push(Number((tRow && tRow.fees) || 0));
+        } catch (e) {
+            volumeSeries.push(0);
+            feeSeries.push(0);
+        }
+    }
+    return { labels, usersSeries, volumeSeries, feeSeries };
+}
+
 async function isAuthorizedAdmin(req) {
     const body = req.body || {};
     const pass = body.password;

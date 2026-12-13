@@ -1820,6 +1820,82 @@ window.switchTab = function(targetId, el) {
     };
 })();
 
+
+
+// === REAL MYSQL CHART RENDERER & LIVE SYNC ===
+window.applyRealDbCharts = function(data) {
+    if (!data) return;
+    const cs = data.chartStats;
+    if (!cs) return;
+
+    const modeSel = document.querySelector('#admin-sec-stats select');
+    const selectedText = modeSel && modeSel.options[modeSel.selectedIndex] ? modeSel.options[modeSel.selectedIndex].text : '';
+    const isLiveMode = !modeSel || modeSel.value === 'live' || selectedText.includes('Jonli');
+
+    const textInputs = [...document.querySelectorAll('#admin-sec-stats input[type="text"]')];
+    if (isLiveMode && textInputs.length > 0) {
+        textInputs[0].value = cs.labels.join(', ');
+        if (textInputs[1]) textInputs[1].value = cs.feeSeries.join(', ');
+        if (textInputs[2]) textInputs[2].value = cs.usersSeries.join(', ');
+    }
+
+    if (window.Chart && Chart.instances) {
+        const instances = Object.values(Chart.instances);
+        instances.forEach((ch, idx) => {
+            if (!isLiveMode) return;
+            ch.data.labels = cs.labels;
+            if (ch.data.datasets && ch.data.datasets[0]) {
+                ch.data.datasets[0].data = idx === 0 ? cs.feeSeries : cs.usersSeries;
+                if (ch.data.datasets[1]) {
+                    ch.data.datasets[1].data = cs.volumeSeries;
+                }
+            }
+            ch.update();
+        });
+    }
+
+    const svgs = document.querySelectorAll('#admin-sec-stats svg');
+    svgs.forEach((svg, idx) => {
+        if (!isLiveMode) return;
+        const series = idx === 0 ? (cs.feeSeries.some(v => v > 0) ? cs.feeSeries : cs.volumeSeries) : cs.usersSeries;
+        const maxVal = Math.max(...series, 10);
+        const poly = svg.querySelector('polyline');
+        const circles = svg.querySelectorAll('circle');
+        if (poly && circles.length === series.length) {
+            const pts = [];
+            circles.forEach((c, i) => {
+                const cx = parseFloat(c.getAttribute('cx') || (30 + i * 42));
+                const cy = Math.round(130 - (series[i] / maxVal) * 100);
+                c.setAttribute('cy', cy);
+                pts.push(`${cx},${cy}`);
+            });
+            poly.setAttribute('points', pts.join(' '));
+        }
+    });
+};
+
+(function() {
+    const origFetch = window.fetch;
+    window.fetch = async function(url) {
+        const res = await origFetch.apply(this, arguments);
+        if (typeof url === 'string' && url.includes('/api/admin/data')) {
+            res.clone().json().then(d => {
+                window.cachedAdminData = d;
+                setTimeout(() => window.applyRealDbCharts(d), 150);
+            }).catch(() => {});
+        }
+        return res;
+    };
+
+    document.addEventListener('change', function(e) {
+        if (e.target && e.target.closest && e.target.closest('#admin-sec-stats')) {
+            if (window.cachedAdminData) {
+                setTimeout(() => window.applyRealDbCharts(window.cachedAdminData), 80);
+            }
+        }
+    });
+})();
+
 </script>
 
 </body>
